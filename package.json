@@ -1,0 +1,28 @@
+{
+  "name": "ublmint",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Make a correct electronic invoice for Peppol in the browser from a form, without an account and without sending it anywhere",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/umpty/ublmint.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@biomejs/biome": "^2.6.11",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.12",
+    "@vitest/browser-playwright": "^5.1.2",
+    "@vitest/coverage-v8": "^5.1.2",
+    "html-validate": "^11.29.0",
+    "knip": "^6.56.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
