@@ -244,7 +244,7 @@ export const schemes: readonly Scheme[] = [
     },
     /^0037\d{8}[0-9A-Z]{0,5}$/,
     `${list}, 0216: structure 0037NNNNNNNNXXXXX, prefix 0037, the business ID without a hyphen, an optional suffix of up to five characters; capital letters and digits`,
-    ['003704944842TST01', '003712345678'],
+    ['003704944842TST01', '003704944842'],
   ),
   official(
     {
@@ -378,4 +378,9 @@ export function addressFromVat(number: string): { scheme: string; id: string } |
 export function vatFormOf(number: string): Scheme | undefined {
   const code = byVatPrefix[number.slice(0, 2)];
   return code === undefined ? undefined : schemeOf(code);
+}
+
+/** The country that a type of address belongs to, or nothing for a type that belongs to nobody (GLN, DUNS). */
+export function countryOfScheme(code: string): string | undefined {
+  return Object.entries(nationalSchemes).find(([, codes]) => codes.includes(code))?.[0];
 }

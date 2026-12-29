@@ -7,15 +7,26 @@ import type { LineForm, PartyForm } from './model.ts';
 import { reasonOf } from './model.ts';
 import { schemeOf } from './schemes.ts';
 
+/**
+ * Heights in pixels, measured in the print layout of Chromium, WebKit and Firefox (they agree): what a sheet may hold,
+ * what the first sheet holds before its lines, what every other sheet holds before its lines.
+ */
+const pageLimit = 940;
+const firstBase = 21 + 35 + 21 + 22 + 80 + 59;
+const laterBase = 100;
+const rowBase = 17;
+const textLine = 21;
+const textWidth = 28;
+
 const english: Marks = { group: ',', decimal: '.' };
 
 function schemeLine(label: string, scheme: string, id: string): string {
   return `${label}: ${schemeOf(scheme)?.label ?? scheme} ${id}`;
 }
 
-function block(title: string, party: PartyForm): HTMLElement {
+function partyLines(party: PartyForm): string[] {
   const country = countries.find((entry) => entry.code === party.country)?.label ?? party.country;
-  const lines = [
+  return [
     party.name,
     party.street,
     `${party.postcode} ${party.city}`.trim(),
@@ -27,7 +38,10 @@ function block(title: string, party: PartyForm): HTMLElement {
     party.email,
     party.phone,
   ].filter((line) => line !== '');
-  return h('section', {}, h('h2', {}, title), ...lines.map((line) => h('p', {}, line)));
+}
+
+function block(title: string, party: PartyForm): HTMLElement {
+  return h('section', {}, h('h2', {}, title), ...partyLines(party).map((line) => h('p', {}, line)));
 }
 
 function categoryWords(category: string, rate: string): string {
@@ -99,14 +113,22 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
     ready.terms,
   ].filter((line) => line !== '');
   const title = `${credit ? 'Credit note' : 'Invoice'} ${ready.number}`;
-  const parts: (HTMLElement | '')[] = [
-    h('h1', {}, title),
-    h('p', {}, `Date: ${ready.issueDate}`),
-    h('div', { 'data-row': 'pair' }, block('Seller', ready.seller), block('Buyer', ready.buyer)),
-    references.length === 0 ? '' : h('section', {}, ...references.map((line) => h('p', {}, line))),
+  const longest = Math.max(
+    0,
+    ...amounts.map((item) =>
+      item === undefined
+        ? 0
+        : Math.max(
+            grouped(item.net, 2, marks).length,
+            grouped(item.price, 2, marks).length,
+            grouped(item.quantity, 0, marks).length,
+          ),
+    ),
+  );
+  const linesTable = (rows: HTMLElement[]): HTMLElement =>
     h(
       'table',
-      { 'data-role': 'lines' },
+      { 'data-role': 'lines', 'data-wide': longest > 12 },
       h(
         'thead',
         {},
@@ -118,11 +140,13 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
           ),
         ),
       ),
-      h('tbody', {}, ...body),
-    ),
+      h('tbody', {}, ...rows),
+    );
+  const wideMoney = money(totals.gross).length > 18 || money(totals.lines).length > 18;
+  const tail: (HTMLElement | '')[] = [
     h(
       'table',
-      { 'data-role': 'vat' },
+      { 'data-role': 'vat', 'data-wide': wideMoney },
       h(
         'thead',
         {},
@@ -133,7 +157,7 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
     ...reasons,
     h(
       'dl',
-      { 'data-role': 'totals' },
+      { 'data-role': 'totals', 'data-wide': wideMoney },
       row('Total without VAT', money(totals.lines)),
       row('VAT', money(totals.tax)),
       row('Total with VAT', money(totals.gross)),
@@ -144,13 +168,53 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
       : h('section', {}, h('h2', {}, 'Payment'), ...paying.map((line) => h('p', {}, line))),
     ready.note === '' ? '' : h('section', {}, h('h2', {}, 'Note'), h('p', {}, ready.note)),
   ];
-  const content = parts.flatMap((item) => (item === '' ? [] : [item]));
-  return [
-    h(
-      'table',
-      { 'data-role': 'frame' },
-      h('thead', {}, h('tr', {}, h('th', {}, title))),
-      h('tbody', {}, h('tr', {}, h('td', {}, ...content))),
-    ),
+  const tailHeight =
+    77 +
+    Math.max(0, taxRows.length - 2) * 25 +
+    reasons.length * textLine +
+    131 +
+    (paying.length === 0 ? 0 : 46 + paying.length * textLine) +
+    (ready.note === '' ? 0 : 46 + ready.note.split('\n').length * textLine) +
+    48;
+
+  /** The page divides the lines over the sheets itself, so that every sheet has its number and its column heads in every engine. */
+  const chunks: number[][] = [[]];
+  const partyHeight =
+    Math.max(partyLines(ready.seller).length, partyLines(ready.buyer).length) * textLine;
+  let used = firstBase + partyHeight + references.length * textLine;
+  ready.lines.forEach((line, index) => {
+    const height = rowBase + textLine * Math.ceil(Math.max(line.name.length, 1) / textWidth);
+    const current = chunks[chunks.length - 1] ?? [];
+    if (used + height > pageLimit && current.length > 0) {
+      chunks.push([index]);
+      used = laterBase + height;
+    } else {
+      current.push(index);
+      used += height;
+    }
+  });
+  if (used + tailHeight > pageLimit) {
+    chunks.push([]);
+  }
+  const first: (HTMLElement | '')[] = [
+    h('h1', {}, title),
+    h('p', {}, `Date: ${ready.issueDate}`),
+    h('div', { 'data-row': 'pair' }, block('Seller', ready.seller), block('Buyer', ready.buyer)),
+    references.length === 0 ? '' : h('section', {}, ...references.map((line) => h('p', {}, line))),
   ];
+  const sections = chunks.map((indexes, number) => {
+    const rows = indexes.flatMap((index) => body[index] ?? []);
+    const content: (HTMLElement | '')[] = [
+      h('p', { 'data-role': 'head' }, `${title}, page ${number + 1} of ${chunks.length}`),
+      ...(number === 0 ? first : []),
+      rows.length === 0 ? '' : linesTable(rows),
+      ...(number === chunks.length - 1 ? tail : []),
+    ];
+    return h(
+      'section',
+      { 'data-page': String(number + 1) },
+      ...content.flatMap((item) => (item === '' ? [] : [item])),
+    );
+  });
+  return [h('div', { 'data-role': 'pages' }, ...sections)];
 }

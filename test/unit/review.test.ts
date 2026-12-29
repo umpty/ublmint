@@ -518,6 +518,18 @@ describe('6, 8, 11 and the small things', () => {
     expect(xml).toContain('<cbc:Note>ab</cbc:Note>');
   });
 
+  test('the soft hyphen and the word joiner are taken out too, also from an opened seller file', () => {
+    const form = base();
+    form.seller.name = 'Fen\u00adnel\u2060 Works BV';
+    expect(made(form)).toContain('Fennel Works BV');
+    const file = sellerToFile({
+      ...form,
+      seller: { ...form.seller, name: 'Fen\u00adnel Works\u200b BV' },
+    });
+    const result = readSellerFile(file);
+    expect('value' in result && result.value.seller.name).toBe('Fennel Works BV');
+  });
+
   test('a seller file with a byte order mark is read', () => {
     const result = readSellerFile(`\uFEFF${sellerToFile(base())}`);
     expect('value' in result).toBe(true);

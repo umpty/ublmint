@@ -1,5 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
+import { check } from '../../src/checks.ts';
+import { blankLine, type Form } from '../../src/model.ts';
+import { toXml } from '../../src/xml.ts';
+import { fixtures } from '../support/fixtures.ts';
 import { expect, expectAccessible, test } from './site.ts';
 
 async function fill(page: Page, values: Record<string, string>): Promise<void> {
@@ -261,3 +265,99 @@ test('the contact has an arrow in every engine', async ({ page }) => {
     .evaluate((element) => getComputedStyle(element).display);
   expect(display).toBe('list-item');
 });
+
+async function open(page: Page, form: Form): Promise<void> {
+  const outcome = check(form);
+  if (outcome.status !== 'ready') {
+    throw new Error(`not ready: ${JSON.stringify(outcome)}`);
+  }
+  await page.locator('input[type=file][accept*=xml]').setInputFiles({
+    name: 'invoice.xml',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(toXml(outcome.form)),
+  });
+  await expect(page.locator('#notice')).toContainText('Opened as a start');
+  await page.locator('#number').fill('2026-070');
+  await page.locator('#dueDate').fill('2027-01-28');
+}
+
+function invoiceOf(lines: Form['lines']): Form {
+  const found = fixtures()[0];
+  if (found === undefined) {
+    throw new Error('no fixture');
+  }
+  return { ...structuredClone(found), lines };
+}
+
+test('every sheet of a long invoice fits a page, in every engine, and has its number and column heads', async ({
+  page,
+}) => {
+  test.slow();
+  const lines = Array.from({ length: 70 }, (_unused, index) => ({
+    ...blankLine(),
+    name: `Line ${index + 1} ${'of the work '.repeat(index % 7)}`.trim(),
+    price: '10.50',
+  }));
+  await open(page, invoiceOf(lines));
+  await page.setViewportSize({ width: 718, height: 1000 });
+  await page.emulateMedia({ media: 'print' });
+  const sheets = await page.locator('#sheet [data-page]').evaluateAll((items) =>
+    items.map((item) => ({
+      height: item.getBoundingClientRect().height,
+      head: item.querySelector('[data-role=head]')?.textContent ?? '',
+      heads: item.querySelectorAll('[data-role=lines] thead th').length,
+      rows: item.querySelectorAll('[data-role=lines] tbody tr').length,
+    })),
+  );
+  expect(sheets.length).toBeGreaterThan(3);
+  sheets.forEach((sheet, index) => {
+    expect(sheet.height, `sheet ${index + 1}`).toBeLessThanOrEqual(940);
+    expect(sheet.head).toBe(`Invoice 2026-070, page ${index + 1} of ${sheets.length}`);
+    expect(sheet.heads).toBe(sheet.rows > 0 ? 6 : 0);
+  });
+  expect(sheets.reduce((total, sheet) => total + sheet.rows, 0)).toBe(70);
+});
+
+for (const currency of ['EUR', 'HUF', 'SEK', 'GBP']) {
+  test(`printed amounts never break over two lines, from a hundred thousand up, in ${currency}`, async ({
+    page,
+  }) => {
+    const form = invoiceOf([
+      { ...blankLine(), name: 'Small', quantity: '1', price: '1250.50' },
+      {
+        ...blankLine(),
+        name: 'Hundred thousand',
+        quantity: '3',
+        price: '131 000.30'.replace(' ', ''),
+      },
+      {
+        ...blankLine(),
+        name: 'A very large amount of work',
+        quantity: '9999',
+        price: '99999999.99',
+        discountKind: 'percent',
+        discount: '12.5',
+      },
+    ]);
+    form.currency = currency;
+    await open(page, form);
+    await page.setViewportSize({ width: 718, height: 1000 });
+    await page.emulateMedia({ media: 'print' });
+    const broken = await page
+      .locator('#sheet td:not(:first-child), #sheet dd')
+      .evaluateAll((cells) =>
+        cells
+          .filter((cell) => {
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            const tops = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
+            return tops.size > 1 || cell.getBoundingClientRect().right > 720;
+          })
+          .map(
+            (cell) =>
+              `${cell.textContent} right ${Math.round(cell.getBoundingClientRect().right)} of ${innerWidth}, ${cell.tagName}`,
+          ),
+      );
+    expect(broken).toEqual([]);
+  });
+}
