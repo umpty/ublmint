@@ -7,16 +7,9 @@ import type { LineForm, PartyForm } from './model.ts';
 import { reasonOf } from './model.ts';
 import { schemeOf } from './schemes.ts';
 
-/**
- * Heights in pixels, measured in the print layout of Chromium, WebKit and Firefox (they agree): what a sheet may hold,
- * what the first sheet holds before its lines, what every other sheet holds before its lines.
- */
-const pageLimit = 880;
-const firstBase = 21 + 35 + 21 + 22 + 80 + 59;
-const laterBase = 100;
-const rowBase = 17;
-const textLine = 21;
-const textWidth = 22;
+/** What a sheet may hold, in pixels; lines are laid out in a hidden block of this width and measured. */
+const pageLimit = 940;
+const gaugeWidth = 718;
 
 const english: Marks = { group: ',', decimal: '.' };
 
@@ -73,7 +66,7 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
   const usable = amounts.flatMap((item) => (item === undefined ? [] : [item]));
   const totals = totalsOf(usable);
   const money = (value: Dec): string => `${grouped(value, 2, marks)} ${ready.currency}`;
-  const body = ready.lines.map((line, index) => {
+  const makers = ready.lines.map((line, index) => (): HTMLElement => {
     const own = amounts[index];
     const unit = units.find((entry) => entry.code === line.unit)?.label ?? line.unit;
     return h(
@@ -87,6 +80,7 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
       h('td', {}, own === undefined ? '' : grouped(own.net, 2, marks)),
     );
   });
+  const rowOf = (index: number): HTMLElement => makers[index]?.() ?? h('tr');
   const taxRows = totals.breakdown.map((part) =>
     h(
       'tr',
@@ -121,7 +115,7 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
         : Math.max(
             grouped(item.net, 2, marks).length,
             grouped(item.price, 2, marks).length,
-            grouped(item.quantity, 0, marks).length,
+            grouped(item.quantity, 0, marks).length + 4,
           ),
     ),
   );
@@ -143,7 +137,7 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
       h('tbody', {}, ...rows),
     );
   const wideMoney = money(totals.gross).length > 18 || money(totals.lines).length > 18;
-  const tail: (HTMLElement | '')[] = [
+  const makeTail = (): (HTMLElement | '')[] => [
     h(
       'table',
       { 'data-role': 'vat', 'data-wide': wideMoney },
@@ -168,53 +162,110 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
       : h('section', {}, h('h2', {}, 'Payment'), ...paying.map((line) => h('p', {}, line))),
     ready.note === '' ? '' : h('section', {}, h('h2', {}, 'Note'), h('p', {}, ready.note)),
   ];
-  const tailHeight =
-    77 +
-    Math.max(0, taxRows.length - 2) * 25 +
-    reasons.length * textLine +
-    131 +
-    (paying.length === 0 ? 0 : 46 + paying.length * textLine) +
-    (ready.note === '' ? 0 : 46 + ready.note.split('\n').length * textLine) +
-    48;
-
-  /** The page divides the lines over the sheets itself, so that every sheet has its number and its column heads in every engine. */
-  const chunks: number[][] = [[]];
-  const partyHeight =
-    Math.max(partyLines(ready.seller).length, partyLines(ready.buyer).length) * textLine;
-  let used = firstBase + partyHeight + references.length * textLine;
-  ready.lines.forEach((line, index) => {
-    const height = rowBase + textLine * Math.ceil(Math.max(line.name.length, 1) / textWidth);
-    const current = chunks[chunks.length - 1] ?? [];
-    if (used + height > pageLimit && current.length > 0) {
-      chunks.push([index]);
-      used = laterBase + height;
-    } else {
-      current.push(index);
-      used += height;
-    }
-  });
-  if (used + tailHeight > pageLimit) {
-    chunks.push([]);
-  }
-  const first: (HTMLElement | '')[] = [
+  const makeFirst = (): (HTMLElement | '')[] => [
     h('h1', {}, title),
     h('p', {}, `Date: ${ready.issueDate}`),
     h('div', { 'data-row': 'pair' }, block('Seller', ready.seller), block('Buyer', ready.buyer)),
     references.length === 0 ? '' : h('section', {}, ...references.map((line) => h('p', {}, line))),
   ];
-  const sections = chunks.map((indexes, number) => {
-    const rows = indexes.flatMap((index) => body[index] ?? []);
-    const content: (HTMLElement | '')[] = [
-      h('p', { 'data-role': 'head' }, `${title}, page ${number + 1} of ${chunks.length}`),
-      ...(number === 0 ? first : []),
-      rows.length === 0 ? '' : linesTable(rows),
-      ...(number === chunks.length - 1 ? tail : []),
-    ];
-    return h(
-      'section',
-      { 'data-page': String(number + 1) },
-      ...content.flatMap((item) => (item === '' ? [] : [item])),
+  const kept = (items: (HTMLElement | '')[]): HTMLElement[] =>
+    items.flatMap((item) => (item === '' ? [] : [item]));
+  const heightOf = (element: Element): number =>
+    element.getBoundingClientRect().height +
+    (Number.parseFloat(getComputedStyle(element).marginBlockEnd) || 0);
+  const sheetsOf = (chunks: number[][], counted: boolean): HTMLElement[] =>
+    chunks.map((indexes, number) =>
+      h(
+        'section',
+        { 'data-page': String(number + 1) },
+        ...kept([
+          h(
+            'p',
+            { 'data-role': 'head' },
+            counted ? `${title}, page ${number + 1} of ${chunks.length}` : title,
+          ),
+          ...(number === 0 ? makeFirst() : []),
+          indexes.length === 0 ? '' : linesTable(indexes.map(rowOf)),
+          ...(number === chunks.length - 1 ? makeTail() : []),
+        ]),
+      ),
     );
+  const gauge = (children: HTMLElement[]): HTMLElement => {
+    const box = h('div', { class: 'sheet', 'data-gauge': true }, ...children);
+    box.style.inlineSize = `${gaugeWidth}px`;
+    document.body.append(box);
+    return box;
+  };
+  const all = ready.lines.map((_line, index) => index);
+  const probe = gauge([
+    h(
+      'section',
+      { 'data-page': '1' },
+      ...kept([
+        h('p', { 'data-role': 'head' }, title),
+        ...makeFirst(),
+        linesTable(all.map(rowOf)),
+        ...makeTail(),
+      ]),
+    ),
+  ]);
+  const part = (role: string): Element | null => probe.querySelector(`[data-role="${role}"]`);
+  const section = probe.querySelector('section');
+  const rows = [...probe.querySelectorAll('[data-role="lines"] tbody tr')].map(
+    (item) => item.getBoundingClientRect().height,
+  );
+  const table = part('lines');
+  const measurable = section !== null && table !== null && rows.every((height) => height > 0);
+  if (!measurable) {
+    probe.remove();
+    return [h('div', { 'data-role': 'pages' }, ...sheetsOf([all], false))];
+  }
+  const [headPart = section, ...others] = section.children;
+  const tableAt = others.indexOf(table);
+  const headHeight = heightOf(headPart);
+  const firstHeight = others.slice(0, tableAt).reduce((sum, item) => sum + heightOf(item), 0);
+  const tableHeight = heightOf(table.querySelector('thead') ?? table);
+  const tailHeight = others.slice(tableAt + 1).reduce((sum, item) => sum + heightOf(item), 0);
+  probe.remove();
+
+  const chunks: number[][] = [[]];
+  let used = headHeight + firstHeight;
+  rows.forEach((height, index) => {
+    const current = chunks.at(-1) ?? [];
+    const extra = current.length === 0 ? tableHeight : 0;
+    if (used + extra + height > pageLimit && current.length > 0) {
+      chunks.push([index]);
+      used = headHeight + tableHeight + height;
+    } else {
+      current.push(index);
+      used += extra + height;
+    }
   });
-  return [h('div', { 'data-role': 'pages' }, ...sections)];
+  if (used + tailHeight > pageLimit) {
+    chunks.push([]);
+  }
+
+  /** The sheets that were really made are measured once more; a sheet that is too full gives its last line to the next. */
+  for (let round = 0; round < rows.length + 2; round += 1) {
+    const made = sheetsOf(chunks, true);
+    const check = gauge(made);
+    const heights = made.map((sheet) => sheet.getBoundingClientRect().height);
+    check.remove();
+    const over = heights.findIndex(
+      (height, at) => height > pageLimit && (chunks[at]?.length ?? 0) > 0,
+    );
+    const full = chunks[over] ?? [];
+    const next = chunks[over + 1];
+    if (over < 0) {
+      break;
+    }
+    if (next === undefined) {
+      chunks.push([]);
+    } else if (full.length > 1) {
+      next.unshift(full.pop() ?? 0);
+    } else {
+      break;
+    }
+  }
+  return [h('div', { 'data-role': 'pages' }, ...sheetsOf(chunks, true))];
 }

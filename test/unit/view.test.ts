@@ -1,3 +1,4 @@
+import * as fc from 'fast-check';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { userEvent } from 'vitest/browser';
 import markup from '../../index.html?raw';
@@ -967,6 +968,30 @@ describe('an address that came with an opened invoice', () => {
     );
   });
 
+  test('only the country changed, with the same name: asked too', async () => {
+    start();
+    const file = new File([toXml(fixture())], 'invoice.xml', { type: 'application/xml' });
+    await userEvent.upload(fileInput('xml'), file);
+    await expect.poll(() => notice()).toContain('Opened as a start');
+    await userEvent.selectOptions(control('buyer-country'), 'CH');
+    expect(document.getElementById('buyer-endpoint-error')?.textContent).toContain(
+      'from the opened invoice',
+    );
+  });
+
+  test('the seller is asked about too, when the seller is another one', async () => {
+    start();
+    const file = new File([toXml(fixture())], 'invoice.xml', { type: 'application/xml' });
+    await userEvent.upload(fileInput('xml'), file);
+    await expect.poll(() => notice()).toContain('Opened as a start');
+    await userEvent.fill(control('seller-name'), 'Another Seller BV');
+    expect(document.getElementById('seller-endpoint-error')?.textContent).toContain(
+      'from the opened invoice',
+    );
+    await userEvent.click(button('Download XML'));
+    expect(saved).toHaveLength(0);
+  });
+
   test('nothing else changed: not asked', async () => {
     start();
     const file = new File([toXml(fixture())], 'invoice.xml', { type: 'application/xml' });
@@ -986,6 +1011,156 @@ describe('an address that came with an opened invoice', () => {
       'from the opened invoice',
     );
   });
+});
+
+describe('the question about the old address belongs to the invoice', () => {
+  async function opened(): Promise<void> {
+    const file = new File([toXml(fixture())], 'invoice.xml', { type: 'application/xml' });
+    await userEvent.upload(fileInput('xml'), file);
+    await expect.poll(() => notice()).toContain('Opened as a start');
+  }
+
+  const asked = (side: string): boolean =>
+    (document.getElementById(`${side}-endpoint-error`)?.textContent ?? '').includes(
+      'from the opened invoice',
+    );
+
+  test('Open seller in between keeps the question about the buyer', async () => {
+    start();
+    await opened();
+    const file = new File([sellerToFile(fixture())], 'seller.json', { type: 'application/json' });
+    await userEvent.upload(fileInput('json'), file);
+    await expect.poll(() => notice()).toContain('Seller opened');
+    await userEvent.fill(control('buyer-name'), 'Somebody Else GmbH');
+    expect(asked('buyer')).toBe(true);
+  });
+
+  test('New and Undo in between keep the question', async () => {
+    start();
+    await opened();
+    await userEvent.click(button('New'));
+    await userEvent.click(button('Undo'));
+    await userEvent.fill(control('buyer-name'), 'Somebody Else GmbH');
+    expect(asked('buyer')).toBe(true);
+  });
+
+  test('New leaves no question behind for a blank invoice', async () => {
+    start();
+    await opened();
+    await userEvent.click(button('New'));
+    await userEvent.fill(control('buyer-name'), 'Somebody Else GmbH');
+    expect(asked('buyer')).toBe(false);
+  });
+
+  const steps = [
+    'open',
+    'openSeller',
+    'openSeller',
+    'new',
+    'undo',
+    'undo',
+    'dismiss',
+    'buyerName',
+    'buyerName',
+    'buyerName',
+    'sellerName',
+    'buyerCountry',
+    'confirmBuyer',
+    'confirmSeller',
+    'typeBuyerAddress',
+  ] as const;
+
+  test('in any order of the buttons and typing, an unconfirmed old address is never downloaded', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(fc.constantFrom(...steps), { maxLength: 7 }), async (rest) => {
+        const order = ['open', ...rest, 'buyerName'];
+        saved = [];
+        start();
+        type Pending = Map<string, { name: string; country: string }>;
+        let pending: Pending = new Map();
+        let undo: Pending | undefined;
+        const names = ['Next Customer BV', 'Fennel Works BV', 'Harbor Test BV'];
+        let turn = 0;
+        for (const step of order) {
+          turn += 1;
+          if (step === 'open') {
+            undo = new Map(pending);
+            const form = fixture();
+            await userEvent.upload(
+              fileInput('xml'),
+              new File([toXml(form)], 'invoice.xml', { type: 'application/xml' }),
+            );
+            await expect.poll(() => notice()).toContain('Opened as a start');
+            pending = new Map([
+              ['seller', { name: form.seller.name, country: form.seller.country }],
+              ['buyer', { name: form.buyer.name, country: form.buyer.country }],
+            ]);
+          } else if (step === 'openSeller') {
+            undo = new Map(pending);
+            await userEvent.upload(
+              fileInput('json'),
+              new File([sellerToFile(fixture())], 'seller.json', { type: 'application/json' }),
+            );
+            await expect.poll(() => notice()).toContain('Seller opened');
+            pending.delete('seller');
+          } else if (step === 'new') {
+            undo = new Map(pending);
+            await userEvent.click(button('New'));
+            pending = new Map();
+          } else if (step === 'undo') {
+            const found = document.querySelector('#notice button');
+            if (found instanceof HTMLButtonElement && found.textContent === 'Undo') {
+              await userEvent.click(found);
+              pending = undo ?? new Map();
+              undo = undefined;
+            }
+          } else if (step === 'dismiss') {
+            const found = [...document.querySelectorAll('#notice button')].find(
+              (item) => item.textContent === 'Dismiss',
+            );
+            if (found instanceof HTMLButtonElement) {
+              await userEvent.click(found);
+              undo = undefined;
+            }
+          } else if (step === 'buyerName') {
+            await userEvent.fill(control('buyer-name'), names[turn % names.length] ?? '');
+          } else if (step === 'sellerName') {
+            await userEvent.fill(control('seller-name'), names[turn % names.length] ?? '');
+          } else if (step === 'buyerCountry') {
+            await userEvent.selectOptions(control('buyer-country'), turn % 2 === 0 ? 'NL' : 'BE');
+          } else if (step === 'typeBuyerAddress') {
+            await userEvent.selectOptions(control('buyer-scheme'), '0208');
+            await userEvent.fill(control('buyer-endpoint'), '0123456749');
+            pending.delete('buyer');
+          } else {
+            const side = step === 'confirmBuyer' ? 'buyer' : 'seller';
+            const found = document.querySelector(`#${side}-endpoint-error button`);
+            if (found instanceof HTMLButtonElement) {
+              await userEvent.click(found);
+              pending.delete(side);
+            }
+          }
+        }
+        await userEvent.fill(control('number'), '2026-070');
+        await userEvent.fill(control('dueDate'), '2027-01-28');
+        const must = ['seller', 'buyer'].filter((side) => {
+          const then = pending.get(side);
+          return (
+            then !== undefined &&
+            (then.name !== control(`${side}-name`).value ||
+              then.country !== control(`${side}-country`).value)
+          );
+        });
+        const before = saved.length;
+        await userEvent.click(button('Download XML'));
+        if (must.length > 0) {
+          expect(saved.length, `${must.join()} after ${order.join()}`).toBe(before);
+          expect(ledger()).toMatch(/\d+ to fix/);
+        }
+      }),
+      { numRuns: 50 },
+    );
+  }, 120_000);
 });
 
 describe('what the numbers beside an address say', () => {

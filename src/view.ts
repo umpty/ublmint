@@ -115,7 +115,13 @@ export function mount(root: HTMLElement, env: Env): Handle {
   const opened = new Map<string, { name: string; country: string }>();
   let outcome: Outcome = check(form, list);
 
-  function show(message: string, undo?: Form): void {
+  type Before = { form: Form; opened: Map<string, { name: string; country: string }> };
+
+  function before(): Before {
+    return { form, opened: new Map(opened) };
+  }
+
+  function show(message: string, undo?: Before): void {
     notice.replaceChildren();
     if (message === '') {
       return;
@@ -124,7 +130,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
     if (undo !== undefined) {
       const button = h('button', { type: 'button' }, text.undo);
       button.addEventListener('click', () => {
-        set(undo);
+        set(undo.form, undo.opened);
         show('');
       });
       notice.append(button);
@@ -971,11 +977,17 @@ export function mount(root: HTMLElement, env: Env): Handle {
     sheetHost.replaceChildren(...renderSheet(outcome, marks));
   }
 
-  function set(next: Form): void {
+  function set(
+    next: Form,
+    asked: Map<string, { name: string; country: string }> = new Map(),
+  ): void {
     form = structuredClone(next);
     own.clear();
     filled.clear();
     opened.clear();
+    for (const [side, party] of asked) {
+      opened.set(side, party);
+    }
     touched.clear();
     attempted = false;
     build();
@@ -1002,9 +1014,9 @@ export function mount(root: HTMLElement, env: Env): Handle {
   const actions = find(document, '#actions', HTMLElement);
   const fresh = h('button', { type: 'button' }, text.fresh);
   fresh.addEventListener('click', () => {
-    const before = form;
+    const undo = before();
     set({ ...blankForm(), issueDate: env.today() });
-    show('Cleared', before);
+    show('Cleared', undo);
   });
   const saveSeller = h('button', { type: 'button' }, text.saveSeller);
   saveSeller.addEventListener('click', () => env.save('seller.json', sellerToFile(form)));
@@ -1016,7 +1028,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
         show(result.refusal);
         return;
       }
-      const before = form;
+      const undo = before();
       set({ ...startFrom(result.value), issueDate: env.today() });
       for (const side of ['seller', 'buyer'] as const) {
         const party = normalise(form)[side];
@@ -1024,7 +1036,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
           opened.set(side, { name: party.name, country: party.country });
         }
       }
-      show('Opened as a start. Number and due date are empty', before);
+      show('Opened as a start. Number and due date are empty', undo);
     }),
     pick(text.openSeller, '.json,application/json', (content) => {
       const result = readSellerFile(content);
@@ -1032,14 +1044,19 @@ export function mount(root: HTMLElement, env: Env): Handle {
         show(result.refusal);
         return;
       }
-      const before = form;
-      set({
-        ...form,
-        seller: result.value.seller,
-        iban: result.value.iban,
-        terms: result.value.terms,
-      });
-      show('Seller opened', before);
+      const undo = before();
+      const keep = new Map(opened);
+      keep.delete('seller');
+      set(
+        {
+          ...form,
+          seller: result.value.seller,
+          iban: result.value.iban,
+          terms: result.value.terms,
+        },
+        keep,
+      );
+      show('Seller opened', undo);
     }),
     saveSeller,
   );
