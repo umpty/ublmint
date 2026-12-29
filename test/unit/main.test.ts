@@ -55,3 +55,10 @@ test('a download is a link to a local file with the name and the content, taken 
   expect(response.headers.get('content-type')).toBe('application/xml;charset=utf-8');
   expect(document.querySelectorAll('a[download]')).toHaveLength(0);
 });
+
+test('the first thing on the page says that it is a trial', () => {
+  const body = new DOMParser().parseFromString(markup, 'text/html').body;
+  expect(body.firstElementChild?.textContent).toBe(
+    'Trial version. Do not use for real invoices yet.',
+  );
+});
