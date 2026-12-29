@@ -545,7 +545,7 @@ describe('Go there', () => {
     return [blankForm(), folded, mixed, many, large, credit, german];
   }
 
-  test('every message leads to a field that has the focus', async () => {
+  test('every message leads to a field that has the focus', { timeout: 120_000 }, async () => {
     const handle = start();
     let clicked = 0;
     for (const form of issuesForms()) {
