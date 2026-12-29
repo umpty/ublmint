@@ -545,7 +545,7 @@ describe('Go there', () => {
     return [blankForm(), folded, mixed, many, large, credit, german];
   }
 
-  test('every message leads to a field that has the focus', { timeout: 120_000 }, async () => {
+  test('every message leads to a field that has the focus', () => {
     const handle = start();
     let clicked = 0;
     for (const form of issuesForms()) {
@@ -561,7 +561,7 @@ describe('Go there', () => {
         }
         const rule = go.parentElement?.querySelector('small')?.textContent;
         document.body.focus();
-        await userEvent.click(go);
+        go.click();
         const active = document.activeElement;
         expect(
           active?.closest('#form'),
