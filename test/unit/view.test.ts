@@ -1214,6 +1214,41 @@ describe('an address the page made stays tied to its number, whatever was done i
     );
   });
 
+  test.each(['Klant A ', ' Klant A', 'Klant  A', '  Klant  A  '])(
+    'a name typed as "%s" is answered by typing the address and by one click',
+    async (name) => {
+      const form = fixture();
+      form.buyer.name = 'First Customer BV';
+      form.buyer.scheme = '';
+      form.buyer.endpoint = '';
+      const handle = start();
+      handle.set(form);
+      const question = (): string =>
+        document.getElementById('buyer-endpoint-error')?.textContent ?? '';
+      await userEvent.fill(control('buyer-name'), name);
+      await userEvent.selectOptions(control('buyer-scheme'), '0088');
+      await userEvent.fill(control('buyer-endpoint'), '1234567890128');
+      expect(question()).not.toContain('before the customer changed');
+      await userEvent.fill(control('buyer-name'), 'Second Customer BV');
+      await userEvent.fill(control('buyer-name'), name);
+      await userEvent.fill(control('buyer-name'), ` Other ${name}`);
+      await userEvent.click(button('1234567890128'));
+      expect(question()).not.toContain('before the customer changed');
+      await userEvent.click(button('Download XML'));
+      expect(saved).toHaveLength(1);
+    },
+  );
+
+  test('a name with spaces typed after the address is not asked about', async () => {
+    start();
+    await userEvent.selectOptions(control('buyer-scheme'), '0088');
+    await userEvent.fill(control('buyer-endpoint'), '1234567890128');
+    await userEvent.fill(control('buyer-name'), ' Klant  A ');
+    expect(document.getElementById('buyer-endpoint-error')?.textContent).not.toContain(
+      'before the customer changed',
+    );
+  });
+
   test('a typed address before the country is chosen is not asked about', async () => {
     start();
     await userEvent.fill(control('buyer-name'), 'First Customer BV');

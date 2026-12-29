@@ -325,7 +325,8 @@ export function mount(root: HTMLElement, env: Env): Handle {
       if (form[side].endpoint === '') {
         bound.delete(side);
       } else {
-        bound.set(side, { name: form[side].name, country: form[side].country });
+        const { name, country } = normalise(form)[side];
+        bound.set(side, { name, country });
       }
     }
 
@@ -996,9 +997,10 @@ export function mount(root: HTMLElement, env: Env): Handle {
     for (const side of ['seller', 'buyer'] as const) {
       const then = bound.get(side);
       if (then !== undefined) {
+        const now = normalise(form)[side];
         bound.set(side, {
-          name: then.name === '' ? form[side].name : then.name,
-          country: then.country === '' ? form[side].country : then.country,
+          name: then.name === '' ? now.name : then.name,
+          country: then.country === '' ? now.country : then.country,
         });
       }
     }
