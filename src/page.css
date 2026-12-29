@@ -348,7 +348,7 @@ output[data-role="amount"] {
   font-weight: var(--weight-strong);
 }
 
-[data-role="issues"] {
+[data-role="issues"]:not([hidden]) {
   display: grid;
   gap: var(--space-2);
   padding: 0;
@@ -379,13 +379,18 @@ output[data-role="amount"] {
   font-weight: var(--weight-strong);
 }
 
-.ledger > p {
+[data-role="notes"] {
+  display: grid;
+  gap: var(--space-3);
+}
+
+[data-role="notes"] > p {
   font-size: var(--text-small);
   color: var(--text-muted);
 }
 
 .ledger > p[data-status],
-.ledger > p[data-stale="true"] {
+[data-role="notes"] > p[data-stale="true"] {
   color: inherit;
 }
 
@@ -435,8 +440,21 @@ output[data-role="amount"] {
     overflow-wrap: anywhere;
   }
 
-  .sheet > * {
+  .sheet [data-page] {
+    break-before: page;
+    break-inside: avoid;
+  }
+
+  .sheet [data-page="1"] {
+    break-before: auto;
+  }
+
+  .sheet [data-page] > * {
     margin-block-end: var(--space-4);
+  }
+
+  .sheet [data-role="head"] {
+    color: var(--text-muted);
   }
 
   .sheet h1 {
@@ -474,16 +492,9 @@ output[data-role="amount"] {
     font-weight: var(--weight-strong);
   }
 
-  .sheet [data-role="frame"] > thead > tr > th {
-    padding-inline: 0;
-    border-block-end: var(--border-thin) solid var(--border);
-    color: var(--text-muted);
-    font-size: var(--text-small);
-  }
-
-  .sheet [data-role="frame"] > tbody > tr > td {
-    padding: var(--space-3) 0 0;
-    border: 0;
+  .sheet [data-wide="true"] td,
+  .sheet [data-wide="true"] th {
+    font-size: var(--text-tiny);
   }
 
   .sheet [data-role="lines"] th:not(:first-child),
@@ -495,15 +506,45 @@ output[data-role="amount"] {
   }
 
   .sheet [data-role="lines"] th:first-child {
-    inline-size: 34%;
+    inline-size: 30%;
+  }
+
+  .sheet [data-role="lines"] th:nth-child(2) {
+    inline-size: 14%;
+  }
+
+  .sheet [data-role="lines"] th:nth-child(3) {
+    inline-size: 17%;
+  }
+
+  .sheet [data-role="lines"] th:nth-child(4) {
+    inline-size: 9%;
+  }
+
+  .sheet [data-role="lines"] th:nth-child(5) {
+    inline-size: 10%;
+  }
+
+  .sheet [data-role="lines"] th:nth-child(6) {
+    inline-size: 20%;
+  }
+
+  .sheet [data-role="lines"] td:not(:first-child),
+  .sheet [data-role="vat"] td:not(:first-child),
+  .sheet dd {
+    white-space: nowrap;
   }
 
   .sheet dl {
     display: grid;
     gap: var(--space-1);
     margin-inline-start: auto;
-    max-inline-size: 22rem;
+    max-inline-size: 30rem;
     font-variant-numeric: tabular-nums;
+  }
+
+  .sheet dl[data-wide="true"] {
+    font-size: var(--text-tiny);
   }
 
   .sheet dl > div {

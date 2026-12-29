@@ -1,5 +1,5 @@
 import * as fc from 'fast-check';
-import { validLuhn, validMod11 } from '../../src/checks.ts';
+import { validFinnish, validLuhn, validMod11 } from '../../src/checks.ts';
 import { categories, countries, currencies, units } from '../../src/codes.ts';
 import { blankParty, type Form, type LineForm, type PartyForm } from '../../src/model.ts';
 import { nationalSchemes, schemeOf, schemes } from '../../src/schemes.ts';
@@ -78,6 +78,15 @@ function identifier(scheme: string): fc.Arbitrary<string> {
         ),
       );
     }
+    case '0216':
+      return digits(7)
+        .filter((base) =>
+          [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].some((check) => validFinnish(`${base}${check}`)),
+        )
+        .map(
+          (base) =>
+            `0037${base}${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].find((check) => validFinnish(`${base}${check}`))}`,
+        );
     case '0192':
       return digits(8)
         .filter((base) =>

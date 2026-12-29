@@ -108,7 +108,7 @@ export function blankForm(): Form {
 }
 
 const single = /\s+/g;
-const invisible = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+const invisible = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g;
 
 /** Text without the characters that cannot be seen: what is shown, counted and written is then the same. */
 export function withoutInvisible(value: string): string {

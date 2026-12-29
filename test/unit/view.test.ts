@@ -838,7 +838,7 @@ describe('invisible characters', () => {
       expect(fields.length).toBeGreaterThan(30);
       for (const field of fields) {
         const clean = field.value;
-        const polluted = `\u200b${clean.slice(0, 1)}\u202e\u2066${clean.slice(1)}\ufeff\u200d`;
+        const polluted = `\u200b${clean.slice(0, 1)}\u202e\u2066\u00ad${clean.slice(1)}\u2060\ufeff\u200d`;
         field.value = polluted;
         field.dispatchEvent(new Event('input', { bubbles: true }));
         expect(field.value, `${field.id} on the screen`).toBe(clean);
@@ -893,8 +893,8 @@ describe('the print', () => {
   test('has the invoice number on every page, and the title that the browser prints with the page number', () => {
     const handle = start();
     handle.set(fixture());
-    expect(document.querySelector('#sheet [data-role="frame"] > thead')?.textContent).toBe(
-      'Invoice 2026-001',
+    expect(document.querySelector('#sheet [data-role="head"]')?.textContent).toBe(
+      'Invoice 2026-001, page 1 of 1',
     );
     const title = document.title;
     window.dispatchEvent(new Event('beforeprint'));
@@ -913,5 +913,218 @@ describe('the print', () => {
     window.dispatchEvent(new Event('beforeprint'));
     expect(document.title).toBe('Credit note CN-2026-001');
     window.dispatchEvent(new Event('afterprint'));
+  });
+});
+
+describe('an address that came with an opened invoice', () => {
+  const countries = ['NL', 'BE', 'DE', 'FR', 'SE', 'DK', 'NO', 'FI', 'CH', 'AT', 'IT', 'GB'];
+
+  async function openedWithNextCustomer(country: string, name: string): Promise<void> {
+    start();
+    const form = fixture();
+    form.buyer = {
+      ...form.buyer,
+      country: 'NL',
+      vat: '',
+      scheme: '0106',
+      endpoint: '87654329',
+      legalScheme: '0106',
+      legalId: '87654329',
+    };
+    form.dueDate = '2027-01-28';
+    const file = new File([toXml(form)], 'invoice.xml', { type: 'application/xml' });
+    await userEvent.upload(fileInput('xml'), file);
+    await expect.poll(() => notice()).toContain('Opened as a start');
+    await userEvent.selectOptions(control('buyer-country'), country);
+    await userEvent.clear(control('buyer-name'));
+    await userEvent.type(control('buyer-name'), name);
+    await userEvent.tab();
+  }
+
+  test.each(countries)(
+    'a next customer in %s: the old address is asked for, once',
+    async (country) => {
+      await openedWithNextCustomer(country, 'Next Customer BV');
+      const message = document.getElementById('buyer-endpoint-error');
+      expect(message?.textContent, country).toContain('from the opened invoice');
+      expect(ledger()).toMatch(/\d+ to fix/);
+      await userEvent.click(button('87654329'));
+      expect(document.getElementById('buyer-endpoint-error')?.textContent).not.toContain(
+        'from the opened invoice',
+      );
+      expect(control('buyer-endpoint').value).toBe('87654329');
+    },
+  );
+
+  test('only the name changed: asked too', async () => {
+    start();
+    const file = new File([toXml(fixture())], 'invoice.xml', { type: 'application/xml' });
+    await userEvent.upload(fileInput('xml'), file);
+    await expect.poll(() => notice()).toContain('Opened as a start');
+    await userEvent.fill(control('buyer-name'), 'Somebody Else GmbH');
+    expect(document.getElementById('buyer-endpoint-error')?.textContent).toContain(
+      'from the opened invoice',
+    );
+  });
+
+  test('nothing else changed: not asked', async () => {
+    start();
+    const file = new File([toXml(fixture())], 'invoice.xml', { type: 'application/xml' });
+    await userEvent.upload(fileInput('xml'), file);
+    await expect.poll(() => notice()).toContain('Opened as a start');
+    await userEvent.fill(control('buyer-street'), 'Other Street 1');
+    expect(document.getElementById('buyer-endpoint-error')?.textContent).not.toContain(
+      'from the opened invoice',
+    );
+  });
+
+  test('typing the address by hand answers the question too', async () => {
+    await openedWithNextCustomer('BE', 'Next Customer BV');
+    await userEvent.selectOptions(control('buyer-scheme'), '0208');
+    await userEvent.fill(control('buyer-endpoint'), '0123456749');
+    expect(document.getElementById('buyer-endpoint-error')?.textContent).not.toContain(
+      'from the opened invoice',
+    );
+  });
+});
+
+describe('what the numbers beside an address say', () => {
+  async function party(
+    country: string,
+    scheme: string,
+    endpoint: string,
+    vat: string,
+    legalScheme = '',
+    legal = '',
+  ): Promise<string> {
+    const handle = start();
+    const form = fixture();
+    form.buyer = { ...form.buyer, country, vat, scheme, endpoint, legalScheme, legalId: legal };
+    handle.set(form);
+    return document.getElementById('buyer-endpoint-error')?.textContent ?? '';
+  }
+
+  test.each([
+    [
+      'a French electronic address beside the French VAT number',
+      'FR',
+      '0225',
+      '123456789_COMPTA',
+      'FR12784301772',
+    ],
+    [
+      'a Leitweg-ID beside the German VAT number',
+      'DE',
+      '0204',
+      '04011000-1234512345-06',
+      'DE123456788',
+    ],
+    ['the KvK number beside the Dutch VAT number', 'NL', '0106', '12345678', 'NL123456782B01'],
+    ['the same VAT number', 'NL', '9944', 'NL123456782B01', 'NL123456782B01'],
+    ['a GLN, which belongs to nobody', 'NL', '0088', '4012345000009', 'NL123456782B01'],
+  ])('%s: nothing is said', async (_name, country, scheme, endpoint, vat) => {
+    expect(await party(country, scheme, endpoint, vat)).not.toContain('Differs');
+  });
+
+  test.each([
+    [
+      'the KvK number of a Dutch company beside a Belgian VAT number',
+      'BE',
+      '0106',
+      '12345678',
+      'BE0123456749',
+    ],
+    ['another Swedish organisation number', 'SE', '0007', '2120000787', 'SE556016024301'],
+  ])('%s: it is said', async (_name, country, scheme, endpoint, vat) => {
+    expect(await party(country, scheme, endpoint, vat)).toContain('Differs');
+  });
+
+  test.each([
+    ['SE', 'SE212000078701', '0007', '2120000787'],
+    ['DK', 'DK12345678', '0184', '12345678'],
+    ['NO', 'NO745707327MVA', '0192', '745707327'],
+    ['FI', 'FI04944842', '0216', '003704944842'],
+  ])('the VAT number of %s gives the address', async (country, vat, scheme, endpoint) => {
+    start();
+    await userEvent.selectOptions(control('buyer-country'), country);
+    await userEvent.fill(control('buyer-vat'), vat);
+    await userEvent.tab();
+    expect(control('buyer-scheme').value).toBe(scheme);
+    expect(control('buyer-endpoint').value).toBe(endpoint);
+  });
+});
+
+describe('the first click', () => {
+  test('on Download works after typing in a field that is rebuilt when it is left', async () => {
+    const handle = start();
+    handle.set(fixture());
+    await userEvent.fill(control('buyer-vat'), 'de123456788');
+    await userEvent.click(button('Download XML'));
+    expect(saved).toHaveLength(1);
+  });
+});
+
+describe('the address and the registration number, once more', () => {
+  test('choosing the registration type fills the address', async () => {
+    start();
+    await userEvent.selectOptions(control('buyer-country'), 'NL');
+    await userEvent.fill(control('buyer-legal'), '12345678');
+    await userEvent.tab();
+    expect(control('buyer-endpoint').value).toBe('');
+    await userEvent.selectOptions(control('buyer-legalScheme'), '0106');
+    expect(control('buyer-endpoint').value).toBe('12345678');
+  });
+
+  test('choosing the country fills the address when the VAT number needs it', async () => {
+    start();
+    await userEvent.fill(control('buyer-vat'), '123456788');
+    await userEvent.tab();
+    expect(control('buyer-endpoint').value).toBe('');
+    await userEvent.selectOptions(control('buyer-country'), 'DE');
+    expect(control('buyer-endpoint').value).toBe('DE123456788');
+  });
+
+  test('emptying the address by hand gives it back to the page', async () => {
+    start();
+    await userEvent.selectOptions(control('buyer-country'), 'NL');
+    await userEvent.selectOptions(control('buyer-legalScheme'), '0106');
+    await userEvent.type(control('buyer-endpoint'), '99999999');
+    await userEvent.fill(control('buyer-legal'), '12345678');
+    await userEvent.tab();
+    expect(control('buyer-endpoint').value).toBe('99999999');
+    await userEvent.clear(control('buyer-endpoint'));
+    await userEvent.fill(control('buyer-legal'), '87654321');
+    await userEvent.tab();
+    expect(control('buyer-endpoint').value).toBe('87654321');
+  });
+});
+
+describe('the sheets of the print', () => {
+  test('every sheet has its number and its column heads, every line is on one sheet, the totals are on the last', () => {
+    const handle = start();
+    const form = fixture();
+    form.lines = Array.from({ length: 70 }, (_unused, index) => ({
+      ...blankLine(),
+      name: `Line ${index + 1} ${'work '.repeat(index % 9)}`.trim(),
+      price: '10.50',
+    }));
+    handle.set(form);
+    const pages = [...document.querySelectorAll('#sheet [data-page]')];
+    expect(pages.length).toBeGreaterThan(2);
+    const names: string[] = [];
+    pages.forEach((page, index) => {
+      expect(page.querySelector('[data-role="head"]')?.textContent).toBe(
+        `Invoice 2026-001, page ${index + 1} of ${pages.length}`,
+      );
+      const rows = [...page.querySelectorAll('[data-role="lines"] tbody tr')];
+      if (rows.length > 0) {
+        expect(page.querySelectorAll('[data-role="lines"] thead th')).toHaveLength(6);
+      }
+      names.push(...rows.map((row) => row.querySelector('td')?.textContent ?? ''));
+      expect(page.querySelector('[data-role="totals"]') !== null).toBe(index === pages.length - 1);
+    });
+    expect(names).toEqual(form.lines.map((line) => line.name));
+    expect(pages[0]?.textContent).toContain('Fennel Works BV');
+    expect(pages[1]?.textContent).not.toContain('Fennel Works BV');
   });
 });

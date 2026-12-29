@@ -1,5 +1,6 @@
 import { lineAmounts, totalsOf } from './calc.ts';
 import {
+  askAddress,
   check,
   rules as defaultRules,
   type Issue,
@@ -21,7 +22,7 @@ import {
   withoutInvisible,
 } from './model.ts';
 import { ruleState } from './rules.ts';
-import { nationalSchemes, schemeOf, schemesFor } from './schemes.ts';
+import { countryOfScheme, nationalSchemes, schemeOf, schemesFor } from './schemes.ts';
 import { renderSheet } from './sheet.ts';
 import { text } from './text.ts';
 import { toXml } from './xml.ts';
@@ -110,6 +111,8 @@ export function mount(root: HTMLElement, env: Env): Handle {
   const hints = new Map<string, () => string>();
   const own = new Set<string>();
   const filled = new Set<string>();
+  /** Addresses that came with an opened invoice, and who the party was then. */
+  const opened = new Map<string, { name: string; country: string }>();
   let outcome: Outcome = check(form, list);
 
   function show(message: string, undo?: Form): void {
@@ -321,16 +324,23 @@ export function mount(root: HTMLElement, env: Env): Handle {
       refreshSchemes();
     }
 
-    /** What the address says when it was not filled in by the page and the numbers beside it say another. */
+    /** What the page says when the numbers beside an address, that nobody confirmed, belong to another one. */
     function differs(): string {
       const party = normalise(form)[side];
       const found = suggestAddress(party);
       if (found === undefined || party.endpoint === '' || filled.has(side)) {
         return '';
       }
-      return found.scheme === party.scheme && found.id === party.endpoint
-        ? ''
-        : `Differs from the ${found.from}: ${schemeOf(found.scheme)?.label ?? found.scheme} ${found.id}`;
+      if (found.scheme === party.scheme && found.id === party.endpoint) {
+        return '';
+      }
+      const own = countryOfScheme(party.scheme);
+      const other =
+        found.scheme !== party.scheme && own !== undefined && own !== countryOfScheme(found.scheme);
+      if (found.scheme !== party.scheme && !other) {
+        return '';
+      }
+      return `Differs from the ${found.from}: ${schemeOf(found.scheme)?.label ?? found.scheme} ${found.id}`;
     }
 
     function tidyAll(): void {
@@ -407,6 +417,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
           get('scheme'),
           (value) => {
             own.add(at('scheme'));
+            opened.delete(side);
             filled.delete(side);
             form[side].scheme = value;
           },
@@ -417,6 +428,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
           get('endpoint'),
           (value) => {
             form[side].endpoint = value;
+            opened.delete(side);
             if (value === '') {
               own.delete(at('scheme'));
               own.delete(at('endpoint'));
@@ -842,6 +854,37 @@ export function mount(root: HTMLElement, env: Env): Handle {
     }
   }
 
+  /** The ledger is made once. Only what is in its parts changes, so that a click on a button is never lost to a repaint. */
+  const totalsHost = h('dl', { 'data-role': 'totals' });
+  const statusHost = h('p', { role: 'status' });
+  const issuesHost = h('ul', { 'data-role': 'issues', hidden: true });
+  const notesHost = h('div', { 'data-role': 'notes' });
+  const download = h('button', { type: 'button', 'data-primary': true }, text.download);
+  const printButton = h('button', { type: 'button' }, text.print);
+  download.addEventListener('click', () => {
+    if (outcome.status !== 'ready') {
+      failFirst();
+      return;
+    }
+    attempted = true;
+    showErrors();
+    env.save(fileName(outcome.form), toXml(outcome.form));
+  });
+  printButton.addEventListener('click', () => {
+    if (outcome.status !== 'ready') {
+      failFirst();
+      return;
+    }
+    env.print();
+  });
+  ledger.replaceChildren(
+    totalsHost,
+    statusHost,
+    issuesHost,
+    h('div', { 'data-role': 'actions' }, download, printButton),
+    notesHost,
+  );
+
   function paintLedger(): void {
     const amounts = form.lines.map(lineAmounts);
     const usable = amounts.flatMap((item) => (item === undefined ? [] : [item]));
@@ -863,12 +906,12 @@ export function mount(root: HTMLElement, env: Env): Handle {
     rows.push(
       row(form.kind === 'credit' ? text.credited : text.toPay, money(totals?.payable), true),
     );
-    const status = h('p', { role: 'status', 'data-status': outcome.status });
     const items: HTMLElement[] = [];
+    statusHost.dataset['status'] = outcome.status;
     if (outcome.status === 'ready') {
-      status.textContent = text.ready;
+      statusHost.textContent = text.ready;
     } else if (outcome.status === 'fix') {
-      status.textContent = `${outcome.issues.length} to fix`;
+      statusHost.textContent = `${outcome.issues.length} to fix`;
       for (const issue of outcome.issues) {
         const go = h('button', { type: 'button' }, text.goThere);
         go.addEventListener('click', () => focusField(issue.field));
@@ -883,39 +926,33 @@ export function mount(root: HTMLElement, env: Env): Handle {
         );
       }
     } else {
-      status.textContent = `Not checked: ${outcome.failed.join(', ')}`;
+      statusHost.textContent = `Not checked: ${outcome.failed.join(', ')}`;
     }
-    const download = h('button', { type: 'button', 'data-primary': true }, text.download);
-    download.addEventListener('click', () => {
-      if (outcome.status !== 'ready') {
-        failFirst();
-        return;
-      }
-      attempted = true;
-      showErrors();
-      env.save(fileName(outcome.form), toXml(outcome.form));
-    });
-    const printButton = h('button', { type: 'button' }, text.print);
-    printButton.addEventListener('click', () => {
-      if (outcome.status !== 'ready') {
-        failFirst();
-        return;
-      }
-      env.print();
-    });
     const rule = ruleState(env.today());
-    ledger.replaceChildren(
-      h('dl', { 'data-role': 'totals' }, ...rows),
-      status,
-      items.length > 0 ? h('ul', { 'data-role': 'issues' }, ...items) : '',
-      h('div', { 'data-role': 'actions' }, download, printButton),
+    totalsHost.replaceChildren(...rows);
+    issuesHost.replaceChildren(...items);
+    issuesHost.hidden = items.length === 0;
+    notesHost.replaceChildren(
       h('p', { 'data-stale': rule.stale }, rule.text),
       h('p', {}, text.officialNotRun),
     );
   }
 
+  /** An address from an opened invoice is asked for once when the customer has another name or country. */
+  const askRule = {
+    id: 'address',
+    run: ({ form: seen }: { form: Form }) =>
+      (['seller', 'buyer'] as const).flatMap((side) => {
+        const then = opened.get(side);
+        const now = seen[side];
+        return then !== undefined && (then.name !== now.name || then.country !== now.country)
+          ? [askAddress(side, now.endpoint)]
+          : [];
+      }),
+  };
+
   function update(): void {
-    outcome = check(form, list);
+    outcome = check(form, [...list, askRule]);
     paintLedger();
     renderReasons();
     showErrors();
@@ -938,6 +975,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
     form = structuredClone(next);
     own.clear();
     filled.clear();
+    opened.clear();
     touched.clear();
     attempted = false;
     build();
@@ -980,6 +1018,12 @@ export function mount(root: HTMLElement, env: Env): Handle {
       }
       const before = form;
       set({ ...startFrom(result.value), issueDate: env.today() });
+      for (const side of ['seller', 'buyer'] as const) {
+        const party = normalise(form)[side];
+        if (party.endpoint !== '') {
+          opened.set(side, { name: party.name, country: party.country });
+        }
+      }
       show('Opened as a start. Number and due date are empty', before);
     }),
     pick(text.openSeller, '.json,application/json', (content) => {

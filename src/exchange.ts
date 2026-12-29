@@ -8,6 +8,7 @@ import {
   type Form,
   type LineForm,
   type PartyForm,
+  withoutInvisible,
 } from './model.ts';
 import { toXml } from './xml.ts';
 import { parseXml, type Tree } from './xmltree.ts';
@@ -201,6 +202,11 @@ export function readSellerFile(source: string): Read<SellerFile> {
   ) {
     return { refusal: 'The seller in the file is not complete' };
   }
-  const party: PartyForm = { ...blankParty(), ...seller };
+  const party: PartyForm = {
+    ...blankParty(),
+    ...Object.fromEntries(
+      Object.entries(seller).map(([key, value]) => [key, withoutInvisible(value)]),
+    ),
+  };
   return { value: { seller: party, iban, terms } };
 }

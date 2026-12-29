@@ -126,6 +126,17 @@ export function validLuhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 
+/** The check of a Finnish business ID: eight digits, modulus 11 over the first seven with the weights 7 9 10 5 8 4 2. */
+export function validFinnish(digits: string): boolean {
+  if (!/^\d{8}$/.test(digits)) {
+    return false;
+  }
+  const weights = [7, 9, 10, 5, 8, 4, 2];
+  const rest =
+    weights.reduce((total, weight, index) => total + weight * Number(digits[index]), 0) % 11;
+  return rest !== 1 && (rest === 0 ? 0 : 11 - rest) === Number(digits[7]);
+}
+
 /** The check of Norwegian organisation numbers: modulus 11 with the weights 2 to 7 from the right. */
 export function validMod11(digits: string): boolean {
   if (!/^\d{2,}$/.test(digits) || Number(digits) <= 0) {
@@ -156,6 +167,9 @@ function identifierFault(scheme: string, id: string, registration = false): bool
   if (scheme === '0192') {
     return !validMod11(id);
   }
+  if (scheme === '0216') {
+    return !validFinnish(id.slice(4, 12));
+  }
   if (scheme === '0208') {
     return !validBelgian(id);
   }
@@ -172,7 +186,37 @@ function shape(scheme: string, registration = false): string {
     : `${known.label}, ${known.form}`;
 }
 
+/** Countries whose VAT number holds the organisation number: Sweden, Denmark, Norway and Finland. */
+function organisationFromVat(vat: string): { scheme: string; id: string } | undefined {
+  const se = /^SE(\d{10})01$/.exec(vat);
+  const dk = /^DK(\d{8})$/.exec(vat);
+  const no = /^NO(\d{9})MVA$/.exec(vat);
+  const fi = /^FI(\d{8})$/.exec(vat);
+  const found =
+    se?.[1] !== undefined
+      ? { scheme: '0007', id: se[1] }
+      : dk?.[1] !== undefined
+        ? { scheme: '0184', id: dk[1] }
+        : no?.[1] !== undefined
+          ? { scheme: '0192', id: no[1] }
+          : fi?.[1] !== undefined
+            ? { scheme: '0216', id: `0037${fi[1]}` }
+            : undefined;
+  return found !== undefined && !identifierFault(found.scheme, found.id) ? found : undefined;
+}
+
 /** The address that follows from the registration number or the VAT number, with where it comes from. */
+/** The question for an address that came with an opened invoice, when the customer is another. */
+export function askAddress(side: 'seller' | 'buyer', endpoint: string): Issue {
+  return {
+    field: `${side}-endpoint`,
+    rule: 'address',
+    message: `The Peppol address is from the opened invoice. Is it still the address of this ${side}?`,
+    refused: false,
+    choices: [endpoint],
+  };
+}
+
 export function suggestAddress(
   party: PartyForm,
 ): { scheme: string; id: string; from: string } | undefined {
@@ -185,7 +229,7 @@ export function suggestAddress(
   if (party.vat.startsWith('BE')) {
     return { scheme: '0208', id: party.vat.slice(2), from: 'VAT number' };
   }
-  const found = addressFromVat(party.vat);
+  const found = addressFromVat(party.vat) ?? organisationFromVat(party.vat);
   return found === undefined ? undefined : { ...found, from: 'VAT number' };
 }
 

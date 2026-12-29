@@ -65,7 +65,14 @@ const wrong: Record<string, string[]> = {
   '9947': ['RO1', 'RO12345678901'],
   '9949': ['SI1234567', 'SI123456789'],
   '0191': ['20137025', '1013702', '101370250'],
-  '0216': ['FI12345678', '123456780', '00371234567', '003712345678TOOLONG', '0037123456789ABCDEF'],
+  '0216': [
+    'FI12345678',
+    '123456780',
+    '00371234567',
+    '003712345678TOOLONG',
+    '0037123456789ABCDEF',
+    '003712345678',
+  ],
   '0007': ['212000078', '2120000788', '21200007870'],
   '0184': ['02345678', '1234567', '123456789'],
   '0192': ['745707328', '74570732', '7457073270'],
@@ -195,9 +202,9 @@ describe('the usual type of a country', () => {
   });
 
   test('a Finnish business ID in the usual notation becomes the OVT code', () => {
-    expect(tidyIdentifier('0216', '1234567-8')).toBe('003712345678');
-    expect(tidyIdentifier('0216', '0037 1234 5678 00001')).toBe('00371234567800001');
-    expect(accepted('0216', tidyIdentifier('0216', '1234567-8'))).toBe(true);
+    expect(tidyIdentifier('0216', '0494484-2')).toBe('003704944842');
+    expect(tidyIdentifier('0216', '0037 0494 4842 TST01')).toBe('003704944842TST01');
+    expect(accepted('0216', tidyIdentifier('0216', '0494484-2'))).toBe(true);
   });
 
   test('Sweden, Denmark and Norway have a type of their own, and 0007:number is read', () => {
@@ -212,5 +219,15 @@ describe('the usual type of a country', () => {
     const form = base();
     form.buyer = { ...form.buyer, country: 'SE', vat: '', scheme: '', endpoint: '0007:2120000787' };
     expect(check(form).status).toBe('ready');
+  });
+});
+
+describe('the Finnish check digit', () => {
+  test('a business ID with a wrong check digit is refused, a right one is not', () => {
+    expect(accepted('0216', '003704944842')).toBe(true);
+    expect(accepted('0216', '003704944843')).toBe(false);
+    expect(accepted('0216', '003712345678')).toBe(false);
+    expect(tidyIdentifier('0216', '0494484-2')).toBe('003704944842');
+    expect(accepted('0216', tidyIdentifier('0216', '0494484-3'))).toBe(false);
   });
 });
