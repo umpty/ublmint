@@ -461,7 +461,7 @@ output[data-role="amount"] {
 }
 
 .sheet [data-page] > * {
-  margin-block-end: var(--space-4);
+  margin-block-end: var(--space-3);
 }
 
 .sheet [data-role="head"] {

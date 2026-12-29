@@ -31,6 +31,7 @@ export type Outcome =
 const maxLines = 200;
 const maxText = 1000;
 const maxNote = 2000;
+const maxLineName = 240;
 const maxTotal = dec(10n ** 13n);
 
 const forbidden =
@@ -205,18 +206,18 @@ function organisationFromVat(vat: string): { scheme: string; id: string } | unde
   return found !== undefined && !identifierFault(found.scheme, found.id) ? found : undefined;
 }
 
-/** The address that follows from the registration number or the VAT number, with where it comes from. */
-/** The question for an address that came with an opened invoice, when the customer is another. */
+/** The question for an address that stays from before, when the customer is another. */
 export function askAddress(side: 'seller' | 'buyer', endpoint: string): Issue {
   return {
     field: `${side}-endpoint`,
     rule: 'address',
-    message: `The Peppol address is from the opened invoice. Is it still the address of this ${side}?`,
+    message: `The Peppol address was there before the customer changed. Is it still the address of this ${side}?`,
     refused: false,
     choices: [endpoint],
   };
 }
 
+/** The address that follows from the registration number or the VAT number, with where it comes from. */
 export function suggestAddress(
   party: PartyForm,
 ): { scheme: string; id: string; from: string } | undefined {
@@ -430,12 +431,19 @@ export const rules: readonly Rule[] = [
     id: 'text',
     run: ({ form }) =>
       textFields(form).flatMap(([field, value]) => {
-        const limit = field === 'note' ? maxNote : maxText;
+        const limit =
+          field === 'note' ? maxNote : /^line-\d+-name$/.test(field) ? maxLineName : maxText;
         if (forbidden.test(value)) {
           return [fix(field, 'XML', 'Contains a character that XML can not hold')];
         }
         return value.length > limit
-          ? [fix(field, 'text', `Is longer than ${limit} characters`)]
+          ? [
+              fix(
+                field,
+                'text',
+                `Is longer than ${limit} characters${limit === maxLineName ? ', a longer description does not print right' : ''}`,
+              ),
+            ]
           : [];
       }),
   },
