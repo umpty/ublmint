@@ -64,5 +64,4 @@ export const text = {
   undo: 'Undo',
   dismiss: 'Dismiss',
   ready: 'Own checks passed',
-  officialNotRun: 'Official rules not run here',
 };

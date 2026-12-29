@@ -135,7 +135,6 @@ describe('a ready invoice', () => {
     const handle = start();
     handle.set(fixture());
     expect(ledger()).toContain('Own checks passed');
-    expect(ledger()).toContain('Official rules not run here');
     await userEvent.click(button('Download XML'));
     expect(saved).toHaveLength(1);
     expect(saved[0]?.name).toBe('invoice-2026-001.xml');

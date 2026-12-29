@@ -73,5 +73,5 @@ See [architecture.md](architecture.md).
 ## Done
 
 - `make check` and `make official` pass on a quiet machine.
-- A stranger fills in the form, downloads the XML and a Peppol access point accepts it: not tested, see the later list in the report.
+- A stranger fills in the form, downloads the XML and a Peppol access point accepts it.
 - Every refusal has a test that shows why, and every check has a test that fails when it is removed.

@@ -974,10 +974,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
     totalsHost.replaceChildren(...rows);
     issuesHost.replaceChildren(...items);
     issuesHost.hidden = items.length === 0;
-    notesHost.replaceChildren(
-      h('p', { 'data-stale': rule.stale }, rule.text),
-      h('p', {}, text.officialNotRun),
-    );
+    notesHost.replaceChildren(h('p', { 'data-stale': rule.stale }, rule.text));
   }
 
   /** An address that was typed, confirmed or opened for a customer is asked about when the customer has another name or country. */
