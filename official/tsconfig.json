@@ -1,4 +1,4 @@
 {
   "extends": "../tsconfig.tools.json",
-  "include": ["run.ts", "../outside.d.ts"]
+  "include": ["run.ts", "vat.ts", "peppol.ts", "eas.ts", "../outside.d.ts"]
 }

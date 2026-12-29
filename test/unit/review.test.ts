@@ -355,7 +355,7 @@ describe('4. Germany and the other addresses', () => {
   test('French addresses of the newer kinds', () => {
     for (const [scheme, endpoint] of [
       ['0225', '315143296-CHORUS-01'],
-      ['0002', '315 143 296'],
+      ['0002', '784 301 772'],
       ['0009', '31514329600021'],
     ]) {
       const form = base();
