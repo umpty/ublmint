@@ -1,1 +1,2 @@
 @custom-media --wide (width >= 48rem);
+@custom-media --desktop (width >= 64rem);

@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
     >
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
@@ -29,19 +29,21 @@
   </head>
   <body>
     <header class="bar">
-      <a class="home" href="./">
-        <img src="./.github/logo.svg" width="40" height="40" alt="">
-        <span>ublmint</span>
-      </a>
+      <h1>
+        <a class="home" href="./">
+          <img src="./.github/logo.svg" width="40" height="40" alt="">
+          <span>ublmint</span>
+        </a>
+      </h1>
+      <div id="actions" class="actions"></div>
       <a href="https://github.com/umpty/ublmint">Source</a>
     </header>
-    <main class="stage">
-      <h1 class="display" id="title"><output id="greeting" for="name">hello, world</output></h1>
-      <div class="field">
-        <label for="name">Name</label>
-        <input id="name" type="text" maxlength="40" placeholder="world" autocomplete="given-name" autocapitalize="words" enterkeyhint="done" spellcheck="false">
-        <p id="notice" role="status"></p>
-      </div>
+    <div id="notice" class="notice" role="status"></div>
+    <main class="layout">
+      <div id="form" class="paper"></div>
+      <aside id="ledger" class="ledger" aria-label="Totals"></aside>
     </main>
+    <section id="sheet" class="sheet"></section>
+    <noscript>This page needs JavaScript. Nothing you type leaves the page.</noscript>
   </body>
 </html>

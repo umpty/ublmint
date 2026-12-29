@@ -1,0 +1,4 @@
+{
+  "extends": "../tsconfig.tools.json",
+  "include": ["run.ts", "../outside.d.ts"]
+}

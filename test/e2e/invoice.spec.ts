@@ -1,0 +1,203 @@
+import { readFile } from 'node:fs/promises';
+import type { Page } from '@playwright/test';
+import { expect, expectAccessible, test } from './site.ts';
+
+async function fill(page: Page, values: Record<string, string>): Promise<void> {
+  for (const [id, value] of Object.entries(values)) {
+    const control = page.locator(`#${id}`);
+    if ((await control.evaluate((element) => element.tagName)) === 'SELECT') {
+      await control.selectOption(value);
+    } else {
+      await control.fill(value);
+    }
+  }
+}
+
+const invoice = {
+  number: '2026-001',
+  issueDate: '2026-12-29',
+  dueDate: '2027-01-28',
+  buyerRef: 'PO-17',
+  'seller-name': 'Fennel Works BV',
+  'seller-scheme': '9944',
+  'seller-endpoint': 'NL123456782B01',
+  'seller-street': 'Kade 4',
+  'seller-postcode': '3511 AA',
+  'seller-city': 'Utrecht',
+  'seller-country': 'NL',
+  'seller-vat': 'NL123456782B01',
+  'seller-legalScheme': '0106',
+  'seller-legal': '12345678',
+  'buyer-name': 'Harbor Test GmbH',
+  'buyer-scheme': '9930',
+  'buyer-endpoint': 'DE123456788',
+  'buyer-street': 'Hafenweg 9',
+  'buyer-postcode': '20457',
+  'buyer-city': 'Hamburg',
+  'buyer-country': 'DE',
+  'buyer-vat': 'DE123456788',
+  'line-0-name': 'Consulting',
+  'line-0-quantity': '10',
+  'line-0-unit': 'HUR',
+  'line-0-price': '125',
+  iban: 'NL91ABNA0417164300',
+};
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('./');
+});
+
+test('a person fills the form and downloads the XML', async ({ page }) => {
+  await fill(page, invoice);
+  const ledger = page.locator('#ledger');
+  await expect(ledger).toContainText('Total without VAT1,250.00 EUR');
+  await expect(ledger).toContainText('VAT 21%262.50 EUR');
+  await expect(ledger).toContainText('To pay1,512.50 EUR');
+  await expect(ledger).toContainText('Own checks passed');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download XML' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('invoice-2026-001.xml');
+  const path = await file.path();
+  const xml = await readFile(path, 'utf8');
+  expect(xml).toContain('<cbc:PayableAmount currencyID="EUR">1512.50</cbc:PayableAmount>');
+  expect(xml).toContain('<cbc:EndpointID schemeID="9944">NL123456782B01</cbc:EndpointID>');
+  expect(xml.startsWith('<?xml')).toBe(true);
+});
+
+test('what was made opens again as a start for the next invoice', async ({ page }) => {
+  await fill(page, invoice);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download XML' }).click();
+  const path = await (await download).path();
+  await page.reload();
+  await page.locator('input[type=file][accept*=xml]').setInputFiles(path);
+  await expect(page.locator('#notice')).toContainText('Opened as a start');
+  await expect(page.locator('#seller-name')).toHaveValue('Fennel Works BV');
+  await expect(page.locator('#number')).toHaveValue('');
+  await expect(page.locator('#ledger')).toContainText('To pay1,512.50 EUR');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('#seller-name')).toHaveValue('');
+});
+
+test('a file that is not an invoice is refused with the reason', async ({ page }) => {
+  await page
+    .locator('input[type=file][accept*=xml]')
+    .setInputFiles({ name: 'x.xml', mimeType: 'application/xml', buffer: Buffer.from('<a/>') });
+  await expect(page.locator('#notice')).toContainText('not a Peppol invoice');
+  await expectAccessible(page);
+});
+
+test('a missing part is shown next to the field and in the list, and nothing is saved', async ({
+  page,
+}) => {
+  let downloads = 0;
+  page.on('download', () => {
+    downloads += 1;
+  });
+  await page.getByRole('button', { name: 'Download XML' }).click();
+  await expect(page.locator('#number-error')).toHaveText('The invoice needs a number');
+  await expect(page.locator('#number')).toBeFocused();
+  await expect(page.locator('#ledger [role=status][data-status]')).toContainText('to fix');
+  await expectAccessible(page);
+  expect(downloads).toBe(0);
+});
+
+test('a fresh line can be removed with one click', async ({ page }) => {
+  await page.getByRole('button', { name: 'Add line' }).click();
+  await expect(page.locator('#line-1-name')).toBeFocused();
+  await page.getByRole('button', { name: 'Remove 2' }).click();
+  await expect(page.locator('[data-row=line]')).toHaveCount(1);
+});
+
+test('everything can be done with the keyboard', async ({ page }) => {
+  await fill(page, invoice);
+  await page.locator('#iban').focus();
+  const buttons = page.locator('#ledger button');
+  await buttons.first().focus();
+  const download = page.waitForEvent('download');
+  await page.keyboard.press('Enter');
+  await download;
+});
+
+test('a refused case says why', async ({ page }) => {
+  await fill(page, { ...invoice, 'seller-country': 'SE' });
+  await expect(page.locator('[data-refused=true]')).toContainText('Not made');
+});
+
+test('the print view shows the invoice and hides the form', async ({ page }) => {
+  await fill(page, invoice);
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.locator('#sheet')).toBeVisible();
+  await expect(page.locator('#sheet')).toContainText('Invoice 2026-001');
+  await expect(page.locator('#form')).toBeHidden();
+  await expect(page.locator('#ledger')).toBeHidden();
+});
+
+test('closing leaves nothing in any storage of the browser', async ({ page, context }) => {
+  await fill(page, invoice);
+  await page.getByRole('button', { name: 'Save seller' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download XML' }).click();
+  await download;
+  const held = await page.evaluate(async () => ({
+    local: localStorage.length,
+    session: sessionStorage.length,
+    cookie: document.cookie,
+    caches: await caches.keys(),
+    databases: await indexedDB.databases(),
+    workers: (await navigator.serviceWorker.getRegistrations()).length,
+  }));
+  expect(held).toEqual({ local: 0, session: 0, cookie: '', caches: [], databases: [], workers: 0 });
+  expect(await context.cookies()).toEqual([]);
+  const state = await context.storageState();
+  expect(state.cookies).toEqual([]);
+  expect(state.origins.flatMap((origin) => origin.localStorage)).toEqual([]);
+});
+
+test('the page has no form that a browser could remember', async ({ page }) => {
+  await fill(page, invoice);
+  expect(await page.locator('form').count()).toBe(0);
+  expect(
+    await page
+      .locator(
+        'input:not([autocomplete=off]):not([type=file]):not([type=radio]), select:not([autocomplete=off]), textarea:not([autocomplete=off])',
+      )
+      .count(),
+  ).toBe(0);
+});
+
+for (const [day, words] of [
+  ['2027-02-21T12:00:00', 'Peppol rules 3.1.0 from 2027-02-22'],
+  ['2027-02-22T12:00:00', 'Peppol rules 3.1.0 in force'],
+  ['2028-03-01T12:00:00', 'Newer Peppol rules may apply'],
+] as const) {
+  test(`with the clock at ${day.slice(0, 10)} it says: ${words}`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(day));
+    await page.reload();
+    await expect(page.locator('#ledger')).toContainText(words);
+  });
+}
+
+for (const [width, height] of [
+  [390, 844],
+  [1024, 768],
+  [1440, 900],
+] as const) {
+  test(`fits and is accessible at ${width} pixels, with errors and when ready`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.getByRole('button', { name: 'Download XML' }).click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    await expectAccessible(page);
+    await fill(page, invoice);
+    await expect(page.locator('#ledger')).toContainText('Own checks passed');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    await expectAccessible(page);
+  });
+}

@@ -6,11 +6,16 @@
 }
 
 html {
+  overflow-x: clip;
   background: var(--background);
   color: var(--text);
   font: var(--weight-body) var(--text-body) / var(--line-body) var(--font-text);
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+}
+
+body {
+  overflow-x: clip;
 }
 
 h1,
@@ -23,9 +28,7 @@ h3 {
 }
 
 img,
-svg,
-video,
-canvas {
+svg {
   display: block;
   max-inline-size: 100%;
 }
@@ -48,76 +51,8 @@ a:hover {
   text-decoration-thickness: var(--border-thick);
 }
 
-:focus-visible {
+:focus-visible,
+input:focus-within {
   outline: var(--focus-width) solid var(--focus);
   outline-offset: var(--focus-offset);
-}
-
-.display {
-  margin-inline-start: -0.04em;
-  font-size: var(--text-display);
-  letter-spacing: -0.04em;
-  word-spacing: 0.06em;
-}
-
-.display[data-long] {
-  font-size: var(--text-heading);
-}
-
-.field {
-  display: grid;
-}
-
-.field > * {
-  grid-area: 1 / 1;
-}
-
-.field > label,
-.field > [role="status"] {
-  z-index: var(--layer-raised);
-  align-self: start;
-  padding: var(--space-4) var(--space-5);
-  color: var(--text-on-accent);
-  font-size: var(--text-small);
-  pointer-events: none;
-}
-
-.field > [role="status"] {
-  justify-self: end;
-}
-
-.field > input,
-.action {
-  inline-size: 100%;
-  min-inline-size: 0;
-  border: var(--border-thick) solid transparent;
-  border-radius: var(--radius-large);
-  background: var(--accent);
-  color: var(--text-on-accent);
-  font-size: var(--text-title);
-  line-height: var(--line-heading);
-  transition: background-color var(--duration-leave) var(--ease-leave);
-}
-
-.field > input {
-  padding: var(--space-7) calc(var(--space-5) - var(--border-thick)) var(--space-4);
-  caret-color: currentcolor;
-  text-overflow: ellipsis;
-}
-
-.field > input::placeholder {
-  color: var(--text-on-accent-muted);
-  opacity: 1;
-}
-
-.action {
-  display: block;
-  padding: var(--space-6) var(--space-5);
-  text-decoration: none;
-}
-
-.field > input:hover,
-.action:hover {
-  background: var(--accent-hover);
-  transition: background-color var(--duration-enter) var(--ease-enter);
 }
