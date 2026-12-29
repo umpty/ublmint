@@ -11,8 +11,8 @@ RUN set -e; \
  for v in 3.0.22 3.1.0; do mkdir -p peppol-$v; curl -fsSL -o peppol-$v/PEPPOL-EN16931-UBL.sch https://raw.githubusercontent.com/OpenPeppol/peppol-bis-invoice-3/$v/rules/sch/PEPPOL-EN16931-UBL.sch; done; \
  curl -fsSL -o CEN-EN16931-UBL.sch https://raw.githubusercontent.com/ConnectingEurope/eInvoicing-EN16931/validation-1.3.17/ubl/schematron/preprocessed/EN16931-UBL-validation-preprocessed.sch
 RUN set -e; CP=$(ls /jars/*.jar | tr '\n' ':'); S=$(find /rules/schxslt -path '*2.0/pipeline-for-svrl.xsl'); \
- java -XX:UseSVE=0 -cp $CP net.sf.saxon.Transform -s:CEN-EN16931-UBL.sch -xsl:$S -o:cen.xsl; \
- for v in 3.0.22 3.1.0; do java -XX:UseSVE=0 -cp $CP net.sf.saxon.Transform -s:peppol-$v/PEPPOL-EN16931-UBL.sch -xsl:$S -o:peppol-$v.xsl; done
+ java -XX:+IgnoreUnrecognizedVMOptions -XX:UseSVE=0 -cp $CP net.sf.saxon.Transform -s:CEN-EN16931-UBL.sch -xsl:$S -o:cen.xsl; \
+ for v in 3.0.22 3.1.0; do java -XX:+IgnoreUnrecognizedVMOptions -XX:UseSVE=0 -cp $CP net.sf.saxon.Transform -s:peppol-$v/PEPPOL-EN16931-UBL.sch -xsl:$S -o:peppol-$v.xsl; done
 COPY validate.sh oracle.py lists.pl /usr/local/bin/
 RUN chmod +x /usr/local/bin/validate.sh /usr/local/bin/oracle.py
 ENTRYPOINT ["/bin/bash", "-c", "validate.sh \"$1\" && python3 -I /usr/local/bin/oracle.py \"$1\"", "--"]

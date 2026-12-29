@@ -21,7 +21,7 @@ for f in "${files[@]}"; do
 done
 for x in cen peppol-3.0.22 peppol-3.1.0; do
   mkdir -p "$work/$x"
-  java -XX:UseSVE=0 -cp "$CP" net.sf.saxon.Transform -s:"$dir" -xsl:/rules/$x.xsl -o:"$work/$x" 2>"$work/$x.err" || true
+  java -XX:+IgnoreUnrecognizedVMOptions -XX:UseSVE=0 -cp "$CP" net.sf.saxon.Transform -s:"$dir" -xsl:/rules/$x.xsl -o:"$work/$x" 2>"$work/$x.err" || true
   for f in "${files[@]}"; do
     n=$(basename "$f"); svrl="$work/$x/$n"
     if [ ! -s "$svrl" ]; then printf '%s\t%s\tnot-run\t%s\n' "$n" "$x" "$(head -c 200 "$work/$x.err" | tr '\n\t' '  ')"; continue; fi
