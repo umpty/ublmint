@@ -75,32 +75,6 @@ export const units: readonly Code[] = [
   { code: 'SET', label: 'set' },
 ];
 
-export type Scheme = {
-  readonly code: string;
-  readonly label: string;
-  readonly pattern: RegExp;
-  readonly registration: boolean;
-};
-
-/** Electronic address schemes, each with the form its identifier has to take. */
-export const schemes: readonly Scheme[] = [
-  { code: '0088', label: 'GLN', pattern: /^\d{13}$/, registration: true },
-  { code: '0106', label: 'KvK number', pattern: /^\d{8}$/, registration: true },
-  { code: '0190', label: 'OIN', pattern: /^\d{20}$/, registration: true },
-  { code: '0208', label: 'Belgian enterprise number', pattern: /^[01]\d{9}$/, registration: true },
-  { code: '9925', label: 'Belgian VAT number', pattern: /^BE[01]\d{9}$/, registration: false },
-  { code: '9944', label: 'Dutch VAT number', pattern: /^NL\d{9}B\d{2}$/, registration: false },
-  { code: '9930', label: 'German VAT number', pattern: /^DE\d{9}$/, registration: false },
-  {
-    code: '9957',
-    label: 'French VAT number',
-    pattern: /^FR[0-9A-Z]{2}\d{9}$/,
-    registration: false,
-  },
-  { code: '0009', label: 'SIRET', pattern: /^\d{14}$/, registration: true },
-  { code: '0060', label: 'DUNS', pattern: /^\d{9}$/, registration: true },
-];
-
 export type Category = 'S' | 'Z' | 'E' | 'AE' | 'O';
 
 export const categories: readonly { readonly code: Category; readonly label: string }[] = [

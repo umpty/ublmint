@@ -6,7 +6,7 @@ import '../../src/base.css';
 import '../../src/page.css';
 import type { Rule } from '../../src/checks.ts';
 import { sellerToFile } from '../../src/exchange.ts';
-import { blankForm, type Form } from '../../src/model.ts';
+import { blankForm, blankLine, type Form } from '../../src/model.ts';
 import { type Env, type Handle, mount } from '../../src/view.ts';
 import { toXml } from '../../src/xml.ts';
 import { fixtures } from '../support/fixtures.ts';
@@ -457,5 +457,264 @@ describe('the rules in force', () => {
   ])('on %s the page says: %s', (day, expected) => {
     start({ today: () => day });
     expect(ledger()).toContain(expected);
+  });
+});
+
+describe('numbers beside the field', () => {
+  test('the amount as understood is shown at once, in the marks of the language', async () => {
+    start({ locale: 'nl-NL' });
+    await userEvent.fill(control('line-0-price'), '1.250,5');
+    expect(document.getElementById('line-0-price-error')?.textContent).toBe('= 1.250,50');
+    expect(ledger()).toContain('1.250,50 EUR');
+  });
+
+  test('in an English browser the marks are English', async () => {
+    start({ locale: 'en-US' });
+    await userEvent.fill(control('line-0-price'), '1250,5');
+    expect(document.getElementById('line-0-price-error')?.textContent).toBe('= 1,250.50');
+  });
+
+  test('a number with two readings is not guessed: both readings are offered at once and one is clicked', async () => {
+    start();
+    await userEvent.fill(control('line-0-price'), '1.250');
+    const message = document.getElementById('line-0-price-error');
+    expect(message?.textContent).toContain('1.250');
+    const choices = [...(message?.querySelectorAll('button') ?? [])].map(
+      (item) => item.textContent,
+    );
+    expect(choices).toEqual(['1250', '1.25']);
+    expect(ledger()).toContain('Total without VAT-');
+    await userEvent.click(button('1250'));
+    expect(control('line-0-price').value).toBe('1250');
+    expect(ledger()).toContain('Total without VAT1,250.00 EUR');
+    expect(document.getElementById('line-0-price-error')?.textContent).toBe('= 1,250.00');
+  });
+
+  test('a phone gets the number keyboard and the two discount fields have two names', () => {
+    start();
+    for (const id of ['line-0-quantity', 'line-0-price', 'line-0-discount', 'line-0-rate']) {
+      expect(control(id).getAttribute('inputmode'), id).toBe('decimal');
+    }
+    expect(document.querySelector('label[for="line-0-discountKind"]')?.textContent).toBe(
+      'Discount type',
+    );
+    expect(document.querySelector('label[for="line-0-discount"]')?.textContent).toBe(
+      'Discount value',
+    );
+  });
+
+  test('the line amount on the screen is the amount after the discount', () => {
+    const handle = start();
+    handle.set(fixture());
+    expect(document.getElementById('line-1-amount')?.textContent).toBe('33.75');
+  });
+});
+
+describe('Go there', () => {
+  function issuesForms(): Form[] {
+    const folded = fixture();
+    folded.buyer.email = 'nobody';
+    const mixed = fixture();
+    mixed.seller.vat = '';
+    mixed.buyer.vat = '';
+    mixed.lines = [
+      { ...blankLine(), name: 'a', price: '1', category: 'O' },
+      { ...blankLine(), name: 'b', price: '1' },
+    ];
+    const many = fixture();
+    many.lines = Array.from({ length: 201 }, () => ({
+      ...blankLine(),
+      name: 'a',
+      price: '1',
+    }));
+    const large = fixture();
+    large.lines = [{ ...blankLine(), name: 'a', quantity: '999999999999', price: '99999999' }];
+    const credit = fixture(1);
+    credit.credits = '';
+    const german = fixture();
+    german.seller = {
+      ...german.seller,
+      country: 'DE',
+      vat: 'DE123456788',
+      scheme: '9930',
+      endpoint: 'DE123456788',
+      legalScheme: '',
+      legalId: '',
+    };
+    german.buyerRef = '';
+    return [blankForm(), folded, mixed, many, large, credit, german];
+  }
+
+  test('every message leads to a field that has the focus', () => {
+    const handle = start();
+    let clicked = 0;
+    for (const form of issuesForms()) {
+      handle.set(form);
+      const total = document.querySelectorAll('[data-role="issues"] button').length;
+      expect(total).toBeGreaterThan(0);
+      for (let index = 0; index < total; index += 1) {
+        const go = document.querySelectorAll<HTMLButtonElement>('[data-role="issues"] button')[
+          index
+        ];
+        if (go === undefined) {
+          throw new Error('no button');
+        }
+        const rule = go.parentElement?.querySelector('small')?.textContent;
+        document.body.focus();
+        go.click();
+        const active = document.activeElement;
+        expect(
+          active?.closest('#form'),
+          `${rule}: ${go.parentElement?.textContent}`,
+        ).not.toBeNull();
+        expect(active?.matches('input, select, textarea'), `${rule}`).toBe(true);
+        expect(active?.closest('details:not([open])'), `${rule}`).toBeNull();
+        expect(active?.closest('[hidden]'), `${rule}`).toBeNull();
+        clicked += 1;
+      }
+    }
+    expect(clicked).toBeGreaterThan(20);
+  });
+
+  test('Print and Download with something to fix lead to the first problem', async () => {
+    start();
+    await userEvent.click(button('Print'));
+    expect(document.activeElement?.id).toBe('number');
+    document.body.focus();
+    await userEvent.click(button('Download XML'));
+    expect(document.activeElement?.id).toBe('number');
+    expect(printed).toBe(0);
+  });
+
+  test('every message shows its rule', () => {
+    start();
+    const rules = [...document.querySelectorAll('[data-role="issues"] small')].map(
+      (item) => item.textContent,
+    );
+    expect(rules.length).toBeGreaterThan(5);
+    expect(rules.every((rule) => (rule ?? '').length > 1)).toBe(true);
+  });
+});
+
+describe('seller and new', () => {
+  test('opening a seller says so, and Undo gives the typed seller back', async () => {
+    const handle = start();
+    const typed = fixture();
+    typed.seller.name = 'Typed Seller BV';
+    handle.set(typed);
+    const other = fixture();
+    other.seller.name = 'Other Seller BV';
+    const file = new File([sellerToFile(other)], 'seller.json', { type: 'application/json' });
+    await userEvent.upload(fileInput('json'), file);
+    await expect.poll(() => notice()).toContain('Seller opened');
+    expect(control('seller-name').value).toBe('Other Seller BV');
+    await userEvent.click(button('Undo'));
+    expect(control('seller-name').value).toBe('Typed Seller BV');
+  });
+
+  test('new leaves no reason of the last customer behind', async () => {
+    const handle = start();
+    const form = fixture();
+    form.lines = [{ ...blankLine(), name: 'x', price: '1', category: 'E', rate: '0' }];
+    form.reasonE = 'Exempt for the last customer';
+    handle.set(form);
+    expect(document.getElementById('reasonE')).not.toBeNull();
+    await userEvent.click(button('New'));
+    expect(document.getElementById('reasonE')).toBeNull();
+    expect(document.querySelector('[data-role="reasons"]')?.children).toHaveLength(0);
+  });
+
+  test('an opened invoice has the date of today', async () => {
+    start();
+    const file = new File([toXml(fixture())], 'invoice.xml', { type: 'application/xml' });
+    await userEvent.upload(fileInput('xml'), file);
+    await expect.poll(() => notice()).toContain('Opened as a start');
+    expect(control('issueDate').value).toBe('2026-12-29');
+    expect(control('number').value).toBe('');
+  });
+});
+
+describe('the Peppol number', () => {
+  test('choosing the country chooses the usual scheme and says what the number looks like', async () => {
+    start();
+    await userEvent.selectOptions(control('seller-country'), 'NL');
+    expect(control('seller-scheme').value).toBe('0106');
+    expect(document.getElementById('seller-endpoint-error')?.textContent).toBe(
+      'KvK number: 8 digits',
+    );
+    const first = control('seller-scheme').querySelectorAll('option')[1]?.textContent;
+    expect(first).toBe('KvK number 0106');
+    await userEvent.selectOptions(control('seller-country'), 'AT');
+    expect(control('seller-scheme').value).toBe('9914');
+    expect(document.getElementById('seller-endpoint-error')?.textContent).toContain('ATU');
+  });
+
+  test('a scheme chosen by the user stays when the country changes', async () => {
+    start();
+    await userEvent.selectOptions(control('seller-country'), 'NL');
+    await userEvent.selectOptions(control('seller-scheme'), '0190');
+    await userEvent.selectOptions(control('seller-country'), 'BE');
+    expect(control('seller-scheme').value).toBe('0190');
+  });
+
+  test('the address follows the VAT number while nobody has chosen one', async () => {
+    start();
+    await userEvent.selectOptions(control('buyer-country'), 'NL');
+    await userEvent.fill(control('buyer-vat'), 'nl123456782b01');
+    expect(control('buyer-scheme').value).toBe('9944');
+    expect(control('buyer-endpoint').value).toBe('NL123456782B01');
+  });
+
+  test('the address follows the registration number first', async () => {
+    start();
+    await userEvent.selectOptions(control('buyer-country'), 'NL');
+    await userEvent.selectOptions(control('buyer-legalScheme'), '0106');
+    await userEvent.fill(control('buyer-legal'), '1234 5678');
+    expect(control('buyer-scheme').value).toBe('0106');
+    expect(control('buyer-endpoint').value).toBe('12345678');
+  });
+
+  test('what is typed with dots, spaces and lower case is written in its form when the field is left', async () => {
+    start();
+    await userEvent.selectOptions(control('seller-country'), 'BE');
+    await userEvent.fill(control('seller-vat'), '0123.456.749');
+    await userEvent.fill(control('seller-name'), 'x');
+    expect(control('seller-vat').value).toBe('BE0123456749');
+    expect(control('seller-endpoint').value).toBe('BE0123456749');
+    expect(control('seller-scheme').value).toBe('9925');
+  });
+
+  test('a scheme in front of the number is split off', async () => {
+    start();
+    await userEvent.selectOptions(control('buyer-country'), 'NL');
+    await userEvent.fill(control('buyer-endpoint'), '0106:87654321');
+    await userEvent.fill(control('buyer-name'), 'x');
+    expect(control('buyer-scheme').value).toBe('0106');
+    expect(control('buyer-endpoint').value).toBe('87654321');
+  });
+
+  test('a link finds a Peppol address in the directory, in a new window without a link back', () => {
+    start();
+    const link = document.querySelector<HTMLAnchorElement>('a[aria-label="Find Seller"]');
+    expect(link?.href).toBe('https://directory.peppol.eu/');
+    expect(link?.rel).toBe('noopener noreferrer');
+  });
+
+  test('the contact has an arrow, and opens by itself when it has something in it', () => {
+    const handle = start();
+    expect(getComputedStyle(document.querySelector('summary') ?? document.body).display).toBe(
+      'list-item',
+    );
+    const form = fixture();
+    form.seller.contact = 'Sam Rowan';
+    handle.set(form);
+    const details = document.querySelectorAll('details');
+    expect(details[0]?.open).toBe(true);
+    expect(details[1]?.open).toBe(false);
+  });
+
+  test('the logo does not reload the page', () => {
+    start();
+    expect(document.querySelector('.home')?.getAttribute('href')).toBe('#form');
   });
 });

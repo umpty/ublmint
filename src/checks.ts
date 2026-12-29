@@ -1,21 +1,15 @@
 import { lineAmounts, totalsOf } from './calc.ts';
-import {
-  type Category,
-  categories,
-  countries,
-  currencies,
-  nationalRules,
-  schemes,
-  units,
-} from './codes.ts';
-import { compare, dec, isZero, parse } from './decimal.ts';
+import { type Category, categories, countries, currencies, nationalRules, units } from './codes.ts';
+import { compare, dec, isZero, parse, readings } from './decimal.ts';
 import { type Form, normalise, type PartyForm, reasonOf } from './model.ts';
+import { schemeOf } from './schemes.ts';
 
 export type Issue = {
   readonly field: string;
   readonly rule: string;
   readonly message: string;
   readonly refused: boolean;
+  readonly choices?: readonly string[];
 };
 
 type Context = { readonly form: Form };
@@ -126,7 +120,7 @@ export function validBelgian(digits: string): boolean {
 }
 
 function identifierFault(scheme: string, id: string, registration = false): boolean {
-  const known = schemes.find((entry) => entry.code === scheme);
+  const known = schemeOf(scheme);
   if (known === undefined || !known.pattern.test(id) || (registration && !known.registration)) {
     return true;
   }
@@ -137,6 +131,16 @@ function identifierFault(scheme: string, id: string, registration = false): bool
     return !validBelgian(id);
   }
   return scheme === '9925' && !validBelgian(id.slice(2));
+}
+
+function shape(scheme: string, registration = false): string {
+  const known = schemeOf(scheme);
+  if (known === undefined) {
+    return 'choose a scheme first';
+  }
+  return registration && !known.registration
+    ? 'this scheme is not for a registration number'
+    : `${known.label}, ${known.form}`;
 }
 
 /** The country the Peppol rules take a party to be in: the prefix of the VAT number first. */
@@ -180,7 +184,7 @@ function partyRules(side: 'seller' | 'buyer', party: PartyForm, form: Form): Iss
       fix(
         at('endpoint'),
         side === 'seller' ? 'PEPPOL-EN16931-R020' : 'PEPPOL-EN16931-R010',
-        `${word} Peppol address does not fit its scheme`,
+        `${word} Peppol address: ${shape(party.scheme)}`,
       ),
     );
   }
@@ -203,7 +207,11 @@ function partyRules(side: 'seller' | 'buyer', party: PartyForm, form: Form): Iss
   if (party.legalScheme !== '' || party.legalId !== '') {
     if (identifierFault(party.legalScheme, party.legalId, true)) {
       issues.push(
-        fix(at('legal'), 'BR-CO-26', `${word} registration number does not fit its scheme`),
+        fix(
+          at('legal'),
+          'BR-CO-26',
+          `${word} registration number: ${shape(party.legalScheme, true)}`,
+        ),
       );
     }
   }
@@ -214,6 +222,72 @@ function partyRules(side: 'seller' | 'buyer', party: PartyForm, form: Form): Iss
     issues.push(fix(at('phone'), 'DE-R-027', `${word} phone number needs at least three digits`));
   }
   void form;
+  return issues;
+}
+
+function germanRules(form: Form): Issue[] {
+  const issues: Issue[] = [];
+  const seller = form.seller;
+  if (seller.contact === '') {
+    issues.push(
+      fix(
+        'seller-contact',
+        'DE-R-005',
+        'Between two German parties the seller needs a contact name',
+      ),
+    );
+  }
+  if (seller.phone === '') {
+    issues.push(
+      fix('seller-phone', 'DE-R-006', 'Between two German parties the seller needs a phone number'),
+    );
+  }
+  if (seller.email === '') {
+    issues.push(
+      fix(
+        'seller-email',
+        'DE-R-007',
+        'Between two German parties the seller needs an email address',
+      ),
+    );
+  } else if (
+    !/^[^@\s.][^@\s]*[^@\s.]@[^@\s.][^@\s]*[^@\s.]$/.test(seller.email) ||
+    /\.\.|[@.][@.]/.test(seller.email)
+  ) {
+    issues.push(
+      fix(
+        'seller-email',
+        'DE-R-028',
+        'Between two German parties the email address needs two characters each side of the @, and no dot next to it',
+      ),
+    );
+  }
+  if (form.buyerRef === '') {
+    issues.push(
+      fix(
+        'buyerRef',
+        'DE-R-015',
+        'Between two German parties a buyer reference is needed, an order number is not enough',
+      ),
+    );
+  }
+  if (form.iban === '') {
+    issues.push(fix('iban', 'DE-R-001', 'Between two German parties the IBAN to pay to is needed'));
+  }
+  if (form.lines.some((line) => line.category === 'O')) {
+    issues.push(
+      refuse(
+        'lines',
+        'DE-R-014',
+        'Not made: between two German parties every line needs a VAT rate, and not subject to VAT has none',
+      ),
+    );
+  }
+  if (form.terms.includes('#')) {
+    issues.push(
+      fix('terms', 'DE-R-018', 'Between two German parties the payment terms can not hold a #'),
+    );
+  }
   return issues;
 }
 
@@ -258,6 +332,7 @@ const decimalFaults = {
   format: 'is not a number. Use digits and one decimal mark',
   scale: 'has too many decimals',
   size: 'is too large',
+  ambiguous: 'can be read two ways',
 } as const;
 
 export const rules: readonly Rule[] = [
@@ -354,17 +429,8 @@ export const rules: readonly Rule[] = [
           );
         }
       }
-      if (
-        (seller === 'DE' || form.seller.country === 'DE') &&
-        (buyer === 'DE' || form.buyer.country === 'DE')
-      ) {
-        issues.push(
-          refuse(
-            'buyer-country',
-            'DE-R',
-            'Not made: invoices between two German parties need the XRechnung rules',
-          ),
-        );
+      if (form.seller.country === 'DE' && form.buyer.country === 'DE') {
+        issues.push(...germanRules(form));
       }
       return issues;
     },
@@ -381,7 +447,13 @@ export const rules: readonly Rule[] = [
       }
       const number = (field: string, text: string, scale: number, label: string): void => {
         const value = parse(text, scale);
-        if (typeof value === 'string') {
+        if (value === 'ambiguous') {
+          const choices = readings(text, scale);
+          issues.push({
+            ...fix(field, 'number', `${label} ${text} ${decimalFaults.ambiguous}. Choose one`),
+            choices,
+          });
+        } else if (typeof value === 'string') {
           issues.push(fix(field, 'number', `${label} ${decimalFaults[value]}`));
         }
       };
@@ -417,10 +489,10 @@ export const rules: readonly Rule[] = [
         if (line.category === 'S') {
           const rate = parse(line.rate, 2);
           if (typeof rate === 'string') {
-            issues.push(fix(at('rate'), 'BR-S-05', `VAT rate ${decimalFaults[rate]}`));
-          } else if (isZero(rate) || compare(rate, dec(100n)) > 0) {
+            number(at('rate'), line.rate, 2, 'VAT rate');
+          } else if (compare(rate, dec(5n, 1)) < 0 || compare(rate, dec(100n)) > 0) {
             issues.push(
-              fix(at('rate'), 'BR-S-05', 'The standard VAT rate is above 0 and at most 100'),
+              fix(at('rate'), 'BR-CO-17', 'The standard VAT rate is from 0.5 to 100 percent'),
             );
           }
         }
@@ -475,7 +547,15 @@ export const rules: readonly Rule[] = [
           );
         }
       } else if (form.lines.length > 0 && !known) {
-        issues.push(fix('seller-vat', 'BR-S-02', 'The seller needs a VAT number'));
+        issues.push(
+          form.seller.legalId === ''
+            ? fix('seller-vat', 'BR-S-02', 'The seller needs a VAT number')
+            : refuse(
+                'seller-vat',
+                'BR-S-02',
+                'Not made without a VAT number: this page has no field for a tax registration number',
+              ),
+        );
       }
       if (used.has('AE') && form.buyer.vat === '' && form.buyer.legalId === '') {
         issues.push(

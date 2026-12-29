@@ -1,5 +1,6 @@
 import { check } from './checks.ts';
 import { type Category, categories } from './codes.ts';
+import { unambiguous } from './decimal.ts';
 import {
   blankForm,
   blankLine,
@@ -74,13 +75,13 @@ function line(node: Tree, credit: boolean): LineForm {
   return {
     ...blankLine(),
     name: text(node, 'cac:Item', 'cbc:Name'),
-    quantity: quantity?.text ?? '',
+    quantity: unambiguous(quantity?.text ?? ''),
     unit: quantity?.attributes['unitCode'] ?? '',
-    price: text(node, 'cac:Price', 'cbc:PriceAmount'),
+    price: unambiguous(text(node, 'cac:Price', 'cbc:PriceAmount')),
     discountKind: allowance === undefined ? 'none' : percent === '' ? 'amount' : 'percent',
-    discount: percent === '' ? text(allowance, 'cbc:Amount') : percent,
+    discount: unambiguous(percent === '' ? text(allowance, 'cbc:Amount') : percent),
     category: categoryOf(text(tax, 'cbc:ID')),
-    rate: text(tax, 'cbc:Percent') || '0',
+    rate: unambiguous(text(tax, 'cbc:Percent') || '0'),
   };
 }
 
@@ -173,7 +174,7 @@ export function readSellerFile(source: string): Read<SellerFile> {
   }
   let data: unknown;
   try {
-    data = JSON.parse(source);
+    data = JSON.parse(source.replace(/^\uFEFF/, ''));
   } catch {
     return { refusal: 'The file is not a seller file' };
   }

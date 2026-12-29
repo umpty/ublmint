@@ -36,6 +36,9 @@ const spec = fc.record({
 });
 
 function written(n: bigint, scale: number): string {
+  if (scale === 3) {
+    return written(n * 10n, 4);
+  }
   const digits = n.toString().padStart(scale + 1, '0');
   return scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
 }

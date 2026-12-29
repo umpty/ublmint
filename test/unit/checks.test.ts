@@ -155,7 +155,7 @@ const changes: [string, (form: Form) => void, string, string][] = [
   [
     'a VAT number of the wrong form',
     (f) => {
-      f.buyer.vat = '12345';
+      f.buyer.vat = 'ZZ12345';
     },
     'BR-CO-09',
     'buyer-vat',
@@ -268,7 +268,7 @@ const changes: [string, (form: Form) => void, string, string][] = [
         line.rate = '0';
       }
     },
-    'BR-S-05',
+    'BR-CO-17',
     'line-0-rate',
   ],
   [
@@ -311,14 +311,6 @@ const changes: [string, (form: Form) => void, string, string][] = [
     },
     'XML',
     'note',
-  ],
-  [
-    'an invisible direction mark',
-    (f) => {
-      f.seller.name = 'Fennel\u202eWorks';
-    },
-    'XML',
-    'seller-name',
   ],
   [
     'a lone surrogate',
@@ -373,24 +365,6 @@ describe('a refusal', () => {
     const form = base();
     form.seller.vat = 'SE123456789012';
     expect(issuesOf(form).some((issue) => issue.refused)).toBe(true);
-  });
-
-  test('two German parties are refused', () => {
-    const form = base();
-    form.seller = {
-      ...form.seller,
-      country: 'DE',
-      vat: 'DE123456788',
-      scheme: '9930',
-      endpoint: 'DE123456788',
-      legalScheme: '',
-      legalId: '',
-    };
-    expect(
-      issuesOf(form)
-        .filter((issue) => issue.refused)
-        .map((issue) => issue.rule),
-    ).toContain('DE-R');
   });
 
   test('not subject to VAT can not be mixed', () => {

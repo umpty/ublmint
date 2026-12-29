@@ -1,7 +1,7 @@
 /** An exact decimal number: n / 10^s. No floating point anywhere. */
 export type Dec = { readonly n: bigint; readonly s: number };
 
-export type ParseFault = 'empty' | 'negative' | 'format' | 'scale' | 'size';
+export type ParseFault = 'empty' | 'negative' | 'format' | 'scale' | 'size' | 'ambiguous';
 
 const maxIntegerDigits = 12;
 
@@ -13,7 +13,47 @@ export function dec(n: bigint, s = 0): Dec {
   return { n, s };
 }
 
-/** Reads digits with one decimal mark, a point or a comma. No sign, no grouping, no exponent. */
+type Split = { readonly whole: string; readonly fraction: string };
+
+const grouping = /^\d{1,3}(?:[.,]\d{3})+$/;
+
+/** Splits digits at the decimal mark. One mark with three digits after one to three digits can mean two things. */
+function split(value: string): Split | 'ambiguous' | undefined {
+  if (/^\d+$/.test(value)) {
+    return { whole: value, fraction: '' };
+  }
+  const marks = new Set(value.match(/[.,]/g));
+  if (marks.size === 2) {
+    const decimal = value.match(/[.,]/g)?.at(-1) ?? '.';
+    const at = value.lastIndexOf(decimal);
+    const whole = value.slice(0, at);
+    const fraction = value.slice(at + 1);
+    const other = decimal === '.' ? ',' : '.';
+    const clean =
+      whole.split(decimal).length === 1 && grouping.test(whole) && !whole.includes(decimal);
+    return clean && /^\d+$/.test(fraction) && whole.includes(other)
+      ? { whole: whole.replaceAll(other, ''), fraction }
+      : undefined;
+  }
+  if (marks.size !== 1) {
+    return undefined;
+  }
+  const mark = [...marks][0] ?? '.';
+  const parts = value.split(mark);
+  if (parts.length > 2) {
+    return grouping.test(value) ? { whole: parts.join(''), fraction: '' } : undefined;
+  }
+  const [whole = '', fraction = ''] = parts;
+  if (!/^\d+$/.test(whole) || !/^\d+$/.test(fraction)) {
+    return undefined;
+  }
+  return fraction.length === 3 && /^[1-9]\d{0,2}$/.test(whole) ? 'ambiguous' : { whole, fraction };
+}
+
+/**
+ * Reads digits with a decimal mark, a point or a comma, and grouping marks of the other kind.
+ * One mark with three digits after it, after at most three digits, can mean two things and is never guessed.
+ */
 export function parse(text: string, maxScale: number): Dec | ParseFault {
   const value = text.trim();
   if (value === '') {
@@ -22,20 +62,51 @@ export function parse(text: string, maxScale: number): Dec | ParseFault {
   if (/^[-\u2212]/.test(value)) {
     return 'negative';
   }
-  const found = /^(\d+)(?:[.,](\d+))?$/.exec(value);
-  if (found === null) {
+  if (!/^[\d.,]+$/.test(value)) {
     return 'format';
   }
-  const whole = found[1] ?? '';
-  const fraction = found[2] ?? '';
+  const found = split(value);
+  if (found === undefined) {
+    return 'format';
+  }
+  if (found === 'ambiguous') {
+    return 'ambiguous';
+  }
+  const { whole, fraction } = found;
   if (whole.replace(/^0+(?=\d)/, '').length > maxIntegerDigits) {
     return 'size';
   }
-  if (fraction.replace(/0+$/, '').length > maxScale) {
+  const kept = fraction.replace(/0+$/, '');
+  if (kept.length > maxScale) {
     return 'scale';
   }
-  const kept = fraction.slice(0, Math.max(fraction.replace(/0+$/, '').length, 0));
   return dec(BigInt(whole + kept), kept.length);
+}
+
+/** The two things that an ambiguous number can mean, each written so that it can only mean one. */
+export function readings(text: string, maxScale: number): string[] {
+  const value = text.trim();
+  if (split(value) !== 'ambiguous') {
+    return [];
+  }
+  const [whole = '', fraction = ''] = value.split(/[.,]/);
+  const decimals = fraction.replace(/0+$/, '');
+  const result = [`${whole}${fraction}`];
+  if (decimals.length <= maxScale) {
+    result.push(
+      decimals.length === 3
+        ? `${whole}.${decimals}0`
+        : decimals === ''
+          ? whole
+          : `${whole}.${decimals}`,
+    );
+  }
+  return result;
+}
+
+/** A decimal as a file writes it, with a point, made safe to read again: three decimals get a fourth. */
+export function unambiguous(text: string): string {
+  return /^[1-9]\d{0,2}\.\d{3}$/.test(text) ? `${text}0` : text;
 }
 
 function widen(a: Dec, s: number): Dec {
@@ -112,11 +183,25 @@ export function plain(a: Dec): string {
   return fixed(dec(n, s), s);
 }
 
-/** Writes with thousands marks for the screen. */
-export function grouped(a: Dec, s: number): string {
-  const text = fixed(a, s);
+export type Marks = { readonly group: string; readonly decimal: string };
+
+/** The marks a language writes numbers with. */
+export function marksOf(locale: string): Marks {
+  const parts = new Intl.NumberFormat(locale).formatToParts(1234567.5);
+  return {
+    group: parts.find((part) => part.type === 'group')?.value ?? ',',
+    decimal: parts.find((part) => part.type === 'decimal')?.value ?? '.',
+  };
+}
+
+const english: Marks = { group: ',', decimal: '.' };
+
+/** Writes with the marks of a language, at least s places. */
+export function grouped(a: Dec, s: number, marks: Marks = english): string {
+  const places = Math.max(s, a.s);
+  const text = fixed(a, places);
   const [whole = '', fraction] = text.split('.');
   const sign = whole.startsWith('-') ? '-' : '';
-  const digits = whole.replace('-', '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return `${sign}${digits}${fraction === undefined ? '' : `.${fraction}`}`;
+  const digits = whole.replace('-', '').replace(/\B(?=(\d{3})+(?!\d))/g, marks.group);
+  return `${sign}${digits}${fraction === undefined ? '' : `${marks.decimal}${fraction}`}`;
 }
