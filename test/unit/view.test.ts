@@ -1,0 +1,461 @@
+import { beforeEach, describe, expect, test } from 'vitest';
+import { userEvent } from 'vitest/browser';
+import markup from '../../index.html?raw';
+import '../../src/tokens.css';
+import '../../src/base.css';
+import '../../src/page.css';
+import type { Rule } from '../../src/checks.ts';
+import { sellerToFile } from '../../src/exchange.ts';
+import { blankForm, type Form } from '../../src/model.ts';
+import { type Env, type Handle, mount } from '../../src/view.ts';
+import { toXml } from '../../src/xml.ts';
+import { fixtures } from '../support/fixtures.ts';
+
+type Saved = { name: string; content: string };
+
+let saved: Saved[] = [];
+let printed = 0;
+
+function env(overrides: Partial<Env> = {}): Env {
+  return {
+    today: () => '2026-12-29',
+    save: (name, content) => saved.push({ name, content }),
+    print: () => {
+      printed += 1;
+    },
+    ...overrides,
+  };
+}
+
+function start(overrides: Partial<Env> = {}): Handle {
+  document.body.replaceWith(new DOMParser().parseFromString(markup, 'text/html').body);
+  return mount(document.body, env(overrides));
+}
+
+function fixture(index = 0): Form {
+  const found = fixtures()[index];
+  if (found === undefined) {
+    throw new Error('no fixture');
+  }
+  return structuredClone(found);
+}
+
+function control(id: string): HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement {
+  const found = document.getElementById(id);
+  if (
+    !(
+      found instanceof HTMLInputElement ||
+      found instanceof HTMLSelectElement ||
+      found instanceof HTMLTextAreaElement
+    )
+  ) {
+    throw new Error(`no control ${id}`);
+  }
+  return found;
+}
+
+function button(label: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll('button')].find(
+    (item) => (item.getAttribute('aria-label') ?? item.textContent) === label,
+  );
+  if (found === undefined) {
+    throw new Error(`no button ${label}`);
+  }
+  return found;
+}
+
+function fileInput(kind: string): HTMLInputElement {
+  const found = document.querySelector(`input[type=file][accept*=${kind}]`);
+  if (!(found instanceof HTMLInputElement)) {
+    throw new Error('no file input');
+  }
+  return found;
+}
+
+const ledger = (): string => document.getElementById('ledger')?.textContent ?? '';
+const notice = (): string => document.getElementById('notice')?.textContent ?? '';
+
+beforeEach(() => {
+  saved = [];
+  printed = 0;
+});
+
+describe('a new page', () => {
+  test('has today as the issue date and says what is missing', () => {
+    start();
+    expect(control('issueDate').value).toBe('2026-12-29');
+    expect(ledger()).toMatch(/\d+ to fix/);
+    expect(ledger()).toContain('Total without VAT-');
+    expect(document.querySelector('form')).toBeNull();
+  });
+
+  test('every field has a visible label, its own error place and no autofill', () => {
+    start();
+    for (const field of document.querySelectorAll(
+      '#form input:not([type=radio]), #form select, #form textarea',
+    )) {
+      expect(field.id).not.toBe('');
+      expect(document.querySelector(`label[for="${field.id}"]`)?.textContent).not.toBe('');
+      expect(document.getElementById(`${field.id}-error`)).not.toBeNull();
+      expect(field.getAttribute('autocomplete')).toBe('off');
+    }
+  });
+
+  test('totals count along while the price is typed', async () => {
+    start();
+    await userEvent.fill(control('line-0-price'), '1250');
+    expect(ledger()).toContain('Total without VAT1,250.00 EUR');
+    expect(ledger()).toContain('VAT 21%262.50 EUR');
+    expect(ledger()).toContain('To pay1,512.50 EUR');
+    await userEvent.fill(control('line-0-price'), '1250,5');
+    expect(ledger()).toContain('Total without VAT1,250.50 EUR');
+    await userEvent.fill(control('line-0-price'), '12x');
+    expect(ledger()).toContain('Total without VAT-');
+  });
+
+  test('shows an error next to the field only after it is left', async () => {
+    start();
+    const number = control('number');
+    expect(document.getElementById('number-error')?.textContent).toBe('');
+    await userEvent.click(number);
+    await userEvent.tab();
+    expect(document.getElementById('number-error')?.textContent).toBe('The invoice needs a number');
+    expect(number.getAttribute('aria-invalid')).toBe('true');
+    await userEvent.fill(number, '2026-001');
+    await userEvent.tab();
+    expect(document.getElementById('number-error')?.textContent).toBe('');
+    expect(number.hasAttribute('aria-invalid')).toBe(false);
+  });
+});
+
+describe('a ready invoice', () => {
+  test('is saved as exactly the XML the writer makes', async () => {
+    const handle = start();
+    handle.set(fixture());
+    expect(ledger()).toContain('Own checks passed');
+    expect(ledger()).toContain('Official rules not run here');
+    await userEvent.click(button('Download XML'));
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.name).toBe('invoice-2026-001.xml');
+    expect(saved[0]?.content).toBe(toXml(fixture()));
+  });
+
+  test('is printed and shows its sheet', async () => {
+    const handle = start();
+    handle.set(fixture());
+    expect(document.getElementById('sheet')?.textContent).toContain('Invoice 2026-001');
+    expect(document.getElementById('sheet')?.textContent).toContain('1,549.29 EUR');
+    await userEvent.click(button('Print'));
+    expect(printed).toBe(1);
+  });
+
+  test('a credit note has its own words and no due date', async () => {
+    const handle = start();
+    handle.set(fixture(1));
+    expect(ledger()).toContain('To credit');
+    expect(document.querySelector('[data-field="dueDate"]')?.hasAttribute('hidden')).toBe(true);
+    await userEvent.click(button('Download XML'));
+    expect(saved[0]?.name).toBe('credit-note-CN-2026-001.xml');
+  });
+
+  test('a number with odd characters makes a safe file name', async () => {
+    const handle = start();
+    const form = fixture();
+    form.number = '../a b\\c:d';
+    handle.set(form);
+    await userEvent.click(button('Download XML'));
+    expect(saved[0]?.name).toBe('invoice-a-b-c-d.xml');
+  });
+});
+
+describe('an invoice that is not ready', () => {
+  test('is not saved, and the first problem gets the focus and all messages show', async () => {
+    const handle = start();
+    const form = fixture();
+    form.buyer.name = '';
+    form.number = '';
+    handle.set(form);
+    await userEvent.click(button('Download XML'));
+    expect(saved).toEqual([]);
+    expect(document.activeElement?.id).toBe('number');
+    expect(document.getElementById('buyer-name-error')?.textContent).toBe('Buyer needs a name');
+    expect(ledger()).toContain('2 to fix');
+  });
+
+  test('is not printed either', async () => {
+    start();
+    await userEvent.click(button('Print'));
+    expect(printed).toBe(0);
+  });
+
+  test('a go there button leads to the field', async () => {
+    start();
+    const go = document.querySelector('[data-role="issues"] button');
+    if (!(go instanceof HTMLButtonElement)) {
+      throw new Error('no issues');
+    }
+    const wanted = go.parentElement?.textContent ?? '';
+    await userEvent.click(go);
+    expect(document.activeElement?.tagName).toMatch(/INPUT|SELECT|TEXTAREA/);
+    expect(wanted).not.toBe('');
+  });
+
+  test('a refusal is listed with its reason', () => {
+    const handle = start();
+    const form = fixture();
+    form.seller.country = 'SE';
+    handle.set(form);
+    expect(document.querySelector('[data-refused="true"]')?.textContent).toContain('Not made');
+  });
+
+  test('a print asked for twice prints twice', async () => {
+    const handle = start();
+    handle.set(fixture());
+    await userEvent.click(button('Print'));
+    await userEvent.click(button('Print'));
+    expect(printed).toBe(2);
+  });
+
+  test('a rule that can not run says not checked and saves nothing', async () => {
+    const broken: Rule = {
+      id: 'broken',
+      run: () => {
+        throw new Error('boom');
+      },
+    };
+    const handle = start({ rules: [broken] });
+    handle.set(fixture());
+    expect(ledger()).toContain('Not checked: broken');
+    expect(ledger()).not.toContain('Own checks passed');
+    await userEvent.click(button('Download XML'));
+    expect(saved).toEqual([]);
+  });
+});
+
+describe('every field', () => {
+  function fieldValue(form: Form, id: string): string | undefined {
+    const party = /^(seller|buyer)-(\w+)$/.exec(id);
+    if (party !== null) {
+      const side = party[1] === 'seller' ? form.seller : form.buyer;
+      const key = party[2] === 'legal' ? 'legalId' : party[2];
+      return Object.entries(side).find(([name]) => name === key)?.[1];
+    }
+    const line = /^line-(\d+)-(\w+)$/.exec(id);
+    if (line !== null) {
+      const row = form.lines[Number(line[1])];
+      return Object.entries(row ?? {}).find(([name]) => name === line[2])?.[1];
+    }
+    return Object.entries(form)
+      .find(([name]) => name === id)?.[1]
+      ?.toString();
+  }
+
+  test('writes what is typed or chosen into the form', { timeout: 90_000 }, async () => {
+    const handle = start();
+    handle.set(fixture());
+    await userEvent.selectOptions(control('line-0-category'), 'S');
+    await userEvent.selectOptions(control('line-0-discountKind'), 'amount');
+    await userEvent.selectOptions(control('line-1-category'), 'E');
+    for (const details of document.querySelectorAll('details')) {
+      details.open = true;
+    }
+    const seen: string[] = [];
+    const ids = [
+      ...document.querySelectorAll('#form input:not([type=radio]), #form select, #form textarea'),
+    ].map((item) => item.id);
+    for (const id of ids) {
+      const found = document.getElementById(id);
+      if (
+        !(
+          found instanceof HTMLInputElement ||
+          found instanceof HTMLSelectElement ||
+          found instanceof HTMLTextAreaElement
+        )
+      ) {
+        continue;
+      }
+      const field = found;
+      if (field.closest('[hidden]') !== null) {
+        continue;
+      }
+      if (field instanceof HTMLSelectElement) {
+        const other = [...field.options].find(
+          (option) => option.value !== field.value && option.value !== '',
+        );
+        if (other === undefined) {
+          continue;
+        }
+        await userEvent.selectOptions(field, other.value);
+        expect(fieldValue(handle.form(), field.id), field.id).toBe(other.value);
+      } else {
+        const typed =
+          field.type === 'date'
+            ? '2027-03-04'
+            : field.type === 'email'
+              ? 'a@example.test'
+              : `x ${field.id}`;
+        await userEvent.fill(field, typed);
+        expect(fieldValue(handle.form(), field.id), field.id).toBe(typed);
+      }
+      seen.push(field.id);
+    }
+    expect(seen.length).toBeGreaterThan(40);
+    expect(seen).toEqual(
+      expect.arrayContaining([
+        'seller-legal',
+        'buyer-email',
+        'terms',
+        'iban',
+        'paymentRef',
+        'note',
+        'orderRef',
+      ]),
+    );
+  });
+});
+
+describe('a reason', () => {
+  test.each([
+    ['E', 'reasonE'],
+    ['AE', 'reasonAE'],
+    ['O', 'reasonO'],
+  ] as const)('for category %s is typed into the form', async (category, id) => {
+    const handle = start();
+    handle.set(fixture());
+    await userEvent.selectOptions(control('line-0-category'), category);
+    await userEvent.fill(control(id), 'because');
+    expect(handle.form()[id]).toBe('because');
+  });
+});
+
+describe('lines', () => {
+  test('can be added and removed, and a removed line stays removed', async () => {
+    const handle = start();
+    handle.set(fixture());
+    await userEvent.click(button('Add line'));
+    expect(document.querySelectorAll('[data-row="line"]')).toHaveLength(3);
+    expect(document.activeElement?.id).toBe('line-2-name');
+    await userEvent.click(button('Remove 3'));
+    expect(document.querySelectorAll('[data-row="line"]')).toHaveLength(2);
+    await userEvent.click(button('Remove 1'));
+    expect(handle.form().lines.map((line) => line.name)).toEqual(['Printed manual']);
+    await userEvent.click(button('Remove 1'));
+    expect(handle.form().lines).toHaveLength(1);
+    expect(handle.form().lines[0]?.name).toBe('');
+  });
+
+  test('a reason is asked for only where a category needs it', async () => {
+    const handle = start();
+    handle.set(fixture());
+    expect(document.getElementById('reasonE')).toBeNull();
+    await userEvent.selectOptions(control('line-0-category'), 'E');
+    expect(document.getElementById('reasonE')).not.toBeNull();
+    expect(document.querySelector('[data-field="line-0-rate"]')?.hasAttribute('hidden')).toBe(true);
+    await userEvent.selectOptions(control('line-0-category'), 'S');
+    expect(document.getElementById('reasonE')).toBeNull();
+  });
+
+  test('a discount field shows when a discount is chosen', async () => {
+    start();
+    expect(document.querySelector('[data-field="line-0-discount"]')?.hasAttribute('hidden')).toBe(
+      true,
+    );
+    await userEvent.selectOptions(control('line-0-discountKind'), 'percent');
+    expect(document.querySelector('[data-field="line-0-discount"]')?.hasAttribute('hidden')).toBe(
+      false,
+    );
+    await userEvent.selectOptions(control('line-0-discountKind'), 'none');
+    expect(document.querySelector('[data-field="line-0-discount"]')?.hasAttribute('hidden')).toBe(
+      true,
+    );
+  });
+
+  test('the document type switches between invoice and credit note', async () => {
+    const handle = start();
+    await userEvent.click(control('kind-credit'));
+    expect(handle.form().kind).toBe('credit');
+    expect(document.querySelector('[data-field="credits-host"]')?.hasAttribute('hidden')).toBe(
+      false,
+    );
+    await userEvent.click(control('kind-invoice'));
+    expect(document.querySelector('[data-field="credits-host"]')?.hasAttribute('hidden')).toBe(
+      true,
+    );
+  });
+});
+
+describe('files', () => {
+  test('an invoice opens as a start and can be undone', async () => {
+    const handle = start();
+    const form = fixture();
+    form.note = 'kept';
+    handle.set({ ...blankForm(), note: 'mine' });
+    const file = new File([toXml(form)], 'invoice.xml', { type: 'application/xml' });
+    await userEvent.upload(fileInput('xml'), file);
+    await expect.poll(() => notice()).toContain('Opened as a start');
+    expect(control('number').value).toBe('');
+    expect(control('seller-name').value).toBe('Fennel Works BV');
+    await userEvent.click(button('Undo'));
+    expect(handle.form().note).toBe('mine');
+    expect(notice()).toBe('');
+  });
+
+  test('a file that is not an invoice is refused with the reason, until dismissed', async () => {
+    start();
+    const file = new File(['<a/>'], 'x.xml', { type: 'application/xml' });
+    await userEvent.upload(fileInput('xml'), file);
+    await expect.poll(() => notice()).toContain('not a Peppol invoice');
+    expect(control('number').value).toBe('');
+    await userEvent.click(button('Dismiss'));
+    expect(notice()).toBe('');
+  });
+
+  test('a file that is too large is refused before it is read', async () => {
+    start();
+    const file = new File([new Uint8Array(2_000_001)], 'big.xml', { type: 'application/xml' });
+    await userEvent.upload(fileInput('xml'), file);
+    await expect.poll(() => notice()).toContain('too large');
+  });
+
+  test('the seller is saved and opened again', async () => {
+    const handle = start();
+    handle.set(fixture());
+    await userEvent.click(button('Save seller'));
+    expect(saved[0]?.name).toBe('seller.json');
+    expect(saved[0]?.content).toBe(sellerToFile(fixture()));
+    handle.set({ ...blankForm(), note: 'x' });
+    const file = new File([saved[0]?.content ?? ''], 'seller.json', { type: 'application/json' });
+    await userEvent.upload(fileInput('json'), file);
+    await expect.poll(() => control('seller-name').value).toBe('Fennel Works BV');
+    expect(control('iban').value).toBe('NL91ABNA0417164300');
+    expect(handle.form().note).toBe('x');
+  });
+
+  test('a seller file that is not one is refused', async () => {
+    start();
+    const file = new File(['{}'], 'seller.json', { type: 'application/json' });
+    await userEvent.upload(fileInput('json'), file);
+    await expect.poll(() => notice()).toContain('not a seller file');
+  });
+
+  test('new empties the form and can be undone', async () => {
+    const handle = start();
+    handle.set(fixture());
+    await userEvent.click(button('New'));
+    expect(control('number').value).toBe('');
+    await userEvent.click(button('Undo'));
+    expect(control('number').value).toBe('2026-001');
+    expect(handle.form().number).toBe('2026-001');
+  });
+});
+
+describe('the rules in force', () => {
+  test.each([
+    ['2027-02-21', 'Peppol rules 3.1.0 from 2027-02-22'],
+    ['2027-02-22', 'Peppol rules 3.1.0 in force'],
+    ['2028-01-01', 'Newer Peppol rules may apply. This page has 3.1.0'],
+  ])('on %s the page says: %s', (day, expected) => {
+    start({ today: () => day });
+    expect(ledger()).toContain(expected);
+  });
+});
