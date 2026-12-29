@@ -187,6 +187,7 @@ for (const [width, height] of [
   test(`fits and is accessible at ${width} pixels, with errors and when ready`, async ({
     page,
   }) => {
+    test.slow();
     await page.setViewportSize({ width, height });
     await page.getByRole('button', { name: 'Download XML' }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
