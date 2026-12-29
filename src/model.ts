@@ -1,4 +1,5 @@
 import type { Category } from './codes.ts';
+import { schemeOf, splitPrefixed, tidyIdentifier, tidyVat } from './schemes.ts';
 
 export type PartyForm = {
   name: string;
@@ -107,23 +108,40 @@ export function blankForm(): Form {
 }
 
 const single = /\s+/g;
+const invisible = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
 
 function clean(value: string): string {
-  return value.replace(single, ' ').trim();
+  return value.replace(invisible, '').replace(single, ' ').trim();
+}
+
+/** A scheme and a number, with the scheme taken out of the number when a customer wrote them with a colon. */
+function address(scheme: string, id: string): [string, string] {
+  const cleanScheme = clean(scheme);
+  const prefixed = splitPrefixed(clean(id));
+  if (prefixed !== undefined) {
+    return [prefixed.scheme, tidyIdentifier(prefixed.scheme, prefixed.id)];
+  }
+  return [
+    cleanScheme,
+    schemeOf(cleanScheme) === undefined ? clean(id) : tidyIdentifier(cleanScheme, clean(id)),
+  ];
 }
 
 function cleanParty(party: PartyForm): PartyForm {
+  const [scheme, endpoint] = address(party.scheme, party.endpoint);
+  const [legalScheme, legalId] = address(party.legalScheme, party.legalId);
+  const country = clean(party.country);
   return {
     name: clean(party.name),
-    scheme: clean(party.scheme),
-    endpoint: clean(party.endpoint),
+    scheme,
+    endpoint,
     street: clean(party.street),
     city: clean(party.city),
     postcode: clean(party.postcode),
-    country: clean(party.country),
-    vat: clean(party.vat).replace(/\s/g, '').toUpperCase(),
-    legalScheme: clean(party.legalScheme),
-    legalId: clean(party.legalId),
+    country,
+    vat: tidyVat(clean(party.vat), country),
+    legalScheme,
+    legalId,
     contact: clean(party.contact),
     phone: clean(party.phone),
     email: clean(party.email),
@@ -132,18 +150,20 @@ function cleanParty(party: PartyForm): PartyForm {
 
 /** Text fields lose surrounding space and line breaks inside single line fields. */
 export function normalise(form: Form): Form {
+  const credit = form.kind === 'credit';
   return {
     ...form,
     number: clean(form.number),
     issueDate: clean(form.issueDate),
-    dueDate: clean(form.dueDate),
-    terms: clean(form.terms),
+    dueDate: credit ? '' : clean(form.dueDate),
+    terms: credit ? '' : clean(form.terms),
     currency: clean(form.currency),
     buyerRef: clean(form.buyerRef),
     orderRef: clean(form.orderRef),
-    credits: clean(form.credits),
+    credits: credit ? clean(form.credits) : '',
     note: form.note
       .replace(/\r\n?/g, '\n')
+      .replace(invisible, '')
       .split('\n')
       .map((row) => row.replace(/[ \t]+/g, ' ').trim())
       .join('\n')

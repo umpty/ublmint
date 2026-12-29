@@ -41,7 +41,6 @@ describe('parse', () => {
     ['\u22121', 'negative'],
     ['1e3', 'format'],
     ['1.2.3', 'format'],
-    ['1,250.00', 'format'],
     ['1 250', 'format'],
     ['.5', 'format'],
     ['5.', 'format'],
@@ -54,7 +53,7 @@ describe('parse', () => {
 
   test('trailing zeros do not count as decimals', () => {
     expect(parse('1.5000', 2)).toEqual(dec(15n, 1));
-    expect(parse('1.500', 2)).toEqual(dec(15n, 1));
+    expect(parse('12.500000', 2)).toEqual(dec(125n, 1));
   });
 });
 

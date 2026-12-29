@@ -1,17 +1,24 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from '../src/checks.ts';
-import { countries, currencies, schemes, units } from '../src/codes.ts';
+import { countries, currencies, units } from '../src/codes.ts';
 import { blankForm, type Form } from '../src/model.ts';
+import { schemes } from '../src/schemes.ts';
 import { toXml } from '../src/xml.ts';
 import { fixtures } from '../test/support/fixtures.ts';
 import { sampleForms, sampleWild } from '../test/support/generate.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const image = 'ublmint-official:dev';
+const files = ['Dockerfile', 'pom.xml', 'validate.sh', 'oracle.py', 'lists.pl'];
+const hash = createHash('sha256');
+for (const name of files) {
+  hash.update(readFileSync(join(here, name)));
+}
+const image = `ublmint-official:${hash.digest('hex').slice(0, 12)}`;
 const [count = '300', seed = '1'] = process.argv.slice(2);
 
 function docker(args: string[], input?: string, allowFailure = false): string {

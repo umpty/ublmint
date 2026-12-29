@@ -103,3 +103,29 @@ test('exempt lines carry their reason on the breakdown, not on the line', () => 
   expect(xml).toContain('<cbc:TaxExemptionReason>Exempt under article 15</cbc:TaxExemptionReason>');
   expect(xml.match(/TaxExemptionReason>/g)).toHaveLength(2);
 });
+
+test('every field of the form is in the file where it belongs', () => {
+  const form = fixture(0);
+  form.buyerRef = 'BUYER-1';
+  form.orderRef = 'ORDER-2';
+  form.paymentRef = 'PAY-3';
+  form.currency = 'GBP';
+  form.note = 'NOTE-4';
+  form.terms = 'TERMS-5';
+  const xml = made(form);
+  expect(xml).toContain('<cbc:BuyerReference>BUYER-1</cbc:BuyerReference>');
+  expect(xml).toMatch(/<cac:OrderReference>\s*<cbc:ID>ORDER-2<\/cbc:ID>/);
+  expect(xml).toContain('<cbc:PaymentID>PAY-3</cbc:PaymentID>');
+  expect(xml).toContain('<cbc:Note>NOTE-4</cbc:Note>');
+  expect(xml).toContain('<cbc:Note>TERMS-5</cbc:Note>');
+  expect(xml.match(/currencyID="([A-Z]+)"/g)?.every((found) => found === 'currencyID="GBP"')).toBe(
+    true,
+  );
+  expect(xml).not.toContain('currencyID="EUR"');
+  expect(xml).toContain('<cbc:DocumentCurrencyCode>GBP</cbc:DocumentCurrencyCode>');
+  const seller = xml.indexOf('<cac:AccountingSupplierParty>');
+  const buyer = xml.indexOf('<cac:AccountingCustomerParty>');
+  expect(xml.indexOf('Fennel Works BV')).toBeGreaterThan(seller);
+  expect(xml.indexOf('Fennel Works BV')).toBeLessThan(buyer);
+  expect(xml.indexOf('Harbor Test GmbH')).toBeGreaterThan(buyer);
+});

@@ -1,6 +1,7 @@
 import * as fc from 'fast-check';
-import { categories, countries, currencies, schemes, units } from '../../src/codes.ts';
+import { categories, countries, currencies, units } from '../../src/codes.ts';
 import { blankParty, type Form, type LineForm, type PartyForm } from '../../src/model.ts';
+import { schemeOf, schemes } from '../../src/schemes.ts';
 
 const names = [
   'Fennel Works',
@@ -65,10 +66,16 @@ function identifier(scheme: string): fc.Arbitrary<string> {
       return digits(9).map((value) => `DE${value}`);
     case '9957':
       return fc.tuple(digits(2), digits(9)).map(([a, b]) => `FR${a}${b}`);
-    case '0009':
-      return digits(14);
-    default:
-      return digits(9);
+    case '9938':
+      return fc
+        .integer({ min: 0, max: 999999 })
+        .map(
+          (value) => `LU${String(value).padStart(6, '0')}${String(value % 89).padStart(2, '0')}`,
+        );
+    default: {
+      const pattern = schemeOf(scheme)?.pattern;
+      return pattern === undefined ? digits(9) : fc.stringMatching(pattern);
+    }
   }
 }
 
@@ -150,11 +157,11 @@ function lineArb(category: 'S' | 'Z' | 'E' | 'AE' | 'O'): fc.Arbitrary<LineForm>
       name: fc.constantFrom('Consulting', 'Pottery bowl', 'Print run', 'Delivery', 'Repair, small'),
       quantity: fc
         .tuple(fc.integer({ min: 1, max: 99999 }), fc.integer({ min: 0, max: 4 }))
-        .map(([n, s]) => (s === 0 ? String(n) : (n / 10 ** s).toFixed(s))),
+        .map(([n, s]) => (s === 0 ? String(n) : (n / 10 ** s).toFixed(s === 3 ? 4 : s))),
       unit: fc.constantFrom(...units.map((unit) => unit.code)),
       price: fc
         .tuple(fc.integer({ min: 0, max: 99999999 }), fc.integer({ min: 0, max: 4 }))
-        .map(([n, s]) => (s === 0 ? String(n) : (n / 10 ** s).toFixed(s))),
+        .map(([n, s]) => (s === 0 ? String(n) : (n / 10 ** s).toFixed(s === 3 ? 4 : s))),
       discountKind: fc.constantFrom<LineForm['discountKind'][]>(
         'none',
         'none',
@@ -228,6 +235,8 @@ function formArb(): fc.Arbitrary<Form> {
         seller: partyArb(allowed.includes('O') ? 'no' : 'yes'),
         buyer: partyArb(allowed.includes('O') ? 'no' : 'either'),
         iban: fc.constantFrom(...ibans),
+        pair: fc.integer({ min: 0, max: 5 }),
+        germanOk: fc.boolean(),
         paymentRef: fc.option(fc.constantFrom('RF18 5390 0754 7034', 'ref 1'), { nil: '' }),
         reasonE: fc.constantFrom(...reasons),
         reasonAE: fc.constantFrom(...reasons),
@@ -249,10 +258,39 @@ function formArb(): fc.Arbitrary<Form> {
         const issue = value.issueDate;
         const due = new Date(`${issue}T00:00:00Z`);
         due.setUTCDate(due.getUTCDate() + value.later);
+        const at = (party: PartyForm, country: string): PartyForm => ({ ...party, country });
+        const sellerBase =
+          value.pair === 0
+            ? at(value.seller, 'DE')
+            : value.pair === 1
+              ? at(value.seller, 'NL')
+              : value.seller;
+        const buyerBase =
+          value.pair === 0
+            ? at(value.buyer, 'DE')
+            : value.pair === 1
+              ? at(value.buyer, 'NL')
+              : value.buyer;
+        const dutchBuyer =
+          value.pair === 1 ? { ...buyerBase, legalScheme: '0106', legalId: '87654321' } : buyerBase;
+        const dutchSeller =
+          value.pair === 1
+            ? { ...sellerBase, legalScheme: '0190', legalId: '00000001234567890000' }
+            : sellerBase;
+        const german = value.pair === 0 && value.germanOk;
         const form: Form = {
           ...value,
+          buyer: dutchBuyer,
+          seller: german
+            ? {
+                ...dutchSeller,
+                contact: 'Sam Rowan',
+                phone: '+49 30 555 0100',
+                email: 'billing@example.test',
+              }
+            : dutchSeller,
           terms: value.terms ?? '',
-          buyerRef: value.buyerRef ?? '',
+          buyerRef: german ? 'REF 9' : (value.buyerRef ?? ''),
           orderRef: value.orderRef ?? '',
           note: value.note ?? '',
           paymentRef: value.paymentRef ?? '',

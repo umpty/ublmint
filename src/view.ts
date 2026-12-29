@@ -1,11 +1,19 @@
 import { lineAmounts, totalsOf } from './calc.ts';
 import { check, rules as defaultRules, type Issue, type Outcome, type Rule } from './checks.ts';
-import { categories, countries, currencies, schemes, units } from './codes.ts';
-import { grouped, plain } from './decimal.ts';
+import { categories, countries, currencies, units } from './codes.ts';
+import { grouped, type Marks, marksOf, parse, plain } from './decimal.ts';
 import { h } from './dom.ts';
 import { readSellerFile, readXml, sellerToFile, startFrom } from './exchange.ts';
-import { blankForm, blankLine, type Form, type LineForm, type PartyForm } from './model.ts';
+import {
+  blankForm,
+  blankLine,
+  type Form,
+  type LineForm,
+  normalise,
+  type PartyForm,
+} from './model.ts';
 import { ruleState } from './rules.ts';
+import { addressFromVat, nationalSchemes, schemeOf, schemesFor } from './schemes.ts';
 import { renderSheet } from './sheet.ts';
 import { text } from './text.ts';
 import { toXml } from './xml.ts';
@@ -15,6 +23,7 @@ export type Env = {
   readonly save: (name: string, content: string) => void;
   readonly print: () => void;
   readonly rules?: readonly Rule[];
+  readonly locale?: string;
 };
 
 export type Handle = { readonly form: () => Form; readonly set: (form: Form) => void };
@@ -29,13 +38,20 @@ function find<T extends Element>(root: ParentNode, selector: string, type: new (
   return element;
 }
 
-const schemeOptions: Option[] = schemes.map((entry) => ({
-  value: entry.code,
-  label: `${entry.label} ${entry.code}`,
-}));
-const registrationOptions: Option[] = schemes
-  .filter((entry) => entry.registration)
-  .map((entry) => ({ value: entry.code, label: `${entry.label} ${entry.code}` }));
+function schemeOptions(country: string, registration: boolean): Option[] {
+  return schemesFor(country)
+    .filter((entry) => !registration || entry.registration)
+    .map((entry) => ({ value: entry.code, label: `${entry.label} ${entry.code}` }));
+}
+
+function marksFor(locale: string): Marks {
+  try {
+    return marksOf(locale);
+  } catch {
+    return marksOf('en');
+  }
+}
+
 const countryOptions: Option[] = countries.map((entry) => ({
   value: entry.code,
   label: entry.label,
@@ -72,6 +88,7 @@ function fileName(form: Form): string {
 
 export function mount(root: HTMLElement, env: Env): Handle {
   const list = env.rules ?? defaultRules;
+  const marks = marksFor(env.locale ?? navigator.language);
   const sheetHost = find(root, '#sheet', HTMLElement);
   const host = find(root, '#form', HTMLElement);
   const ledger = find(root, '#ledger', HTMLElement);
@@ -80,6 +97,8 @@ export function mount(root: HTMLElement, env: Env): Handle {
   const touched = new Set<string>();
   let attempted = false;
   const errors = new Map<string, HTMLElement>();
+  const hints = new Map<string, () => string>();
+  const own = new Set<string>();
   let outcome: Outcome = check(form, list);
 
   function show(message: string, undo?: Form): void {
@@ -105,18 +124,28 @@ export function mount(root: HTMLElement, env: Env): Handle {
     id: string,
     label: string,
     control: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
-    hidden = false,
+    options: { hint?: () => string; extra?: HTMLElement } = {},
   ): HTMLElement {
     control.id = id;
     control.setAttribute('autocomplete', 'off');
     const error = h('p', { id: `${id}-error`, 'data-role': 'error' });
     errors.set(id, error);
+    if (options.hint !== undefined) {
+      hints.set(id, options.hint);
+    }
     control.setAttribute('aria-describedby', error.id);
     control.addEventListener('focusout', () => {
       touched.add(id);
       showErrors();
     });
-    return h('div', { 'data-field': id, hidden }, h('label', { for: id }, label), control, error);
+    return h(
+      'div',
+      { 'data-field': id },
+      h('label', { for: id }, label),
+      control,
+      error,
+      options.extra,
+    );
   }
 
   function input(
@@ -125,14 +154,27 @@ export function mount(root: HTMLElement, env: Env): Handle {
     get: () => string,
     put: (value: string) => void,
     type = 'text',
+    options: { hint?: () => string; extra?: HTMLElement; numeric?: boolean } = {},
   ): HTMLElement {
-    const control = h('input', { type, spellcheck: 'false' });
+    const control = h('input', {
+      type,
+      spellcheck: 'false',
+      inputmode: options.numeric === true ? 'decimal' : undefined,
+    });
     control.value = get();
     control.addEventListener('input', () => {
       put(control.value);
       update();
     });
-    return field(id, label, control);
+    return field(id, label, control, options);
+  }
+
+  /** What the page understood of a number, in the marks of the language of the browser. */
+  function understood(get: () => string, scale: number, places = 0): () => string {
+    return () => {
+      const value = parse(get(), scale);
+      return typeof value === 'string' ? '' : `= ${grouped(value, places, marks)}`;
+    };
   }
 
   function area(
@@ -173,47 +215,201 @@ export function mount(root: HTMLElement, env: Env): Handle {
     return field(id, label, control);
   }
 
+  const partyKey: Record<string, keyof PartyForm> = {
+    scheme: 'scheme',
+    endpoint: 'endpoint',
+    legalScheme: 'legalScheme',
+    legal: 'legalId',
+    vat: 'vat',
+  };
+
   function partySection(side: 'seller' | 'buyer'): HTMLElement {
     const get = (key: keyof PartyForm) => () => form[side][key];
     const put = (key: keyof PartyForm) => (value: string) => {
       form[side][key] = value;
     };
     const at = (name: string): string => `${side}-${name}`;
-    return h(
+
+    function setControl(name: string, value: string): void {
+      const key = partyKey[name];
+      if (key !== undefined) {
+        form[side][key] = value;
+      }
+      const control = document.getElementById(at(name));
+      if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) {
+        control.value = value;
+      }
+    }
+
+    function refreshSchemes(): void {
+      const party = form[side];
+      for (const [name, registration, current] of [
+        ['scheme', false, party.scheme],
+        ['legalScheme', true, party.legalScheme],
+      ] as const) {
+        const control = document.getElementById(at(name));
+        if (!(control instanceof HTMLSelectElement)) {
+          continue;
+        }
+        const options = schemeOptions(party.country, registration);
+        if (current !== '' && !options.some((option) => option.value === current)) {
+          const known = schemeOf(current);
+          options.push({ value: current, label: `${known?.label ?? current} ${current}` });
+        }
+        control.replaceChildren(
+          h('option', { value: '' }, text.none),
+          ...options.map((option) => h('option', { value: option.value }, option.label)),
+        );
+        control.value = current;
+      }
+    }
+
+    /** While nobody has chosen an address, it follows from the registration number or the VAT number. */
+    function autofill(): void {
+      const party = form[side];
+      if (own.has(at('scheme')) || own.has(at('endpoint')) || party.endpoint !== '') {
+        return;
+      }
+      const tidy = normalise(form)[side];
+      const registered = schemeOf(tidy.legalScheme);
+      const found =
+        registered?.pattern.test(tidy.legalId) === true
+          ? { scheme: tidy.legalScheme, id: tidy.legalId }
+          : addressFromVat(tidy.vat);
+      if (found !== undefined) {
+        setControl('scheme', found.scheme);
+        setControl('endpoint', found.id);
+      }
+    }
+
+    function tidyAll(): void {
+      const tidy = normalise(form)[side];
+      let changed = false;
+      for (const [name, value] of [
+        ['scheme', tidy.scheme],
+        ['endpoint', tidy.endpoint],
+        ['legalScheme', tidy.legalScheme],
+        ['legal', tidy.legalId],
+        ['vat', tidy.vat],
+      ] as const) {
+        const key = partyKey[name];
+        if (key !== undefined && form[side][key] !== value) {
+          setControl(name, value);
+          changed = true;
+        }
+      }
+      if (changed) {
+        refreshSchemes();
+        update();
+      }
+    }
+
+    const formOf = (code: () => string): (() => string) => {
+      return () => {
+        const known = schemeOf(code());
+        return known === undefined ? '' : `${known.label}: ${known.form}`;
+      };
+    };
+    const vatHint = (): string => {
+      const code = (nationalSchemes[form[side].country] ?? []).find((entry) =>
+        entry.startsWith('99'),
+      );
+      return code === undefined ? '' : (schemeOf(code)?.form ?? '');
+    };
+    const find = h(
+      'a',
+      {
+        href: 'https://directory.peppol.eu/',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        'aria-label': `${text.find} ${text[side]}`,
+      },
+      text.find,
+    );
+    const fieldset = h(
       'fieldset',
       {},
       h('legend', {}, text[side]),
       input(at('name'), text.name, get('name'), put('name')),
-      h(
-        'div',
-        { 'data-row': 'pair' },
-        choose(at('scheme'), text.scheme, schemeOptions, get('scheme'), put('scheme')),
-        input(at('endpoint'), text.endpoint, get('endpoint'), put('endpoint')),
-      ),
       input(at('street'), text.street, get('street'), put('street')),
       h(
         'div',
         { 'data-row': 'triple' },
         input(at('postcode'), text.postcode, get('postcode'), put('postcode')),
         input(at('city'), text.city, get('city'), put('city')),
-        choose(at('country'), text.country, countryOptions, get('country'), put('country')),
+        choose(at('country'), text.country, countryOptions, get('country'), (value) => {
+          form[side].country = value;
+          if (!own.has(at('scheme')) && form[side].endpoint === '') {
+            form[side].scheme = nationalSchemes[value]?.[0] ?? '';
+          }
+          refreshSchemes();
+          autofill();
+        }),
       ),
-      input(at('vat'), text.vat, get('vat'), put('vat')),
+      h(
+        'div',
+        { 'data-row': 'pair' },
+        choose(
+          at('scheme'),
+          text.scheme,
+          schemeOptions(form[side].country, false),
+          get('scheme'),
+          (value) => {
+            own.add(at('scheme'));
+            form[side].scheme = value;
+          },
+        ),
+        input(
+          at('endpoint'),
+          text.endpoint,
+          get('endpoint'),
+          (value) => {
+            own.add(at('endpoint'));
+            form[side].endpoint = value;
+          },
+          'text',
+          { hint: formOf(() => form[side].scheme), extra: find },
+        ),
+      ),
+      input(
+        at('vat'),
+        text.vat,
+        get('vat'),
+        (value) => {
+          form[side].vat = value;
+          autofill();
+        },
+        'text',
+        { hint: vatHint },
+      ),
       h(
         'div',
         { 'data-row': 'pair' },
         choose(
           at('legalScheme'),
           text.legalScheme,
-          registrationOptions,
+          schemeOptions(form[side].country, true),
           get('legalScheme'),
-          put('legalScheme'),
+          (value) => {
+            form[side].legalScheme = value;
+            autofill();
+          },
         ),
-        input(at('legal'), text.legalId, get('legalId'), put('legalId')),
+        input(
+          at('legal'),
+          text.legalId,
+          get('legalId'),
+          (value) => {
+            form[side].legalId = value;
+            autofill();
+          },
+          'text',
+          { hint: formOf(() => form[side].legalScheme) },
+        ),
       ),
       h(
         'details',
-        {},
+        { open: form[side].contact + form[side].phone + form[side].email !== '' },
         h('summary', {}, text.contact),
         input(at('contact'), text.contactName, get('contact'), put('contact')),
         h(
@@ -224,6 +420,13 @@ export function mount(root: HTMLElement, env: Env): Handle {
         ),
       ),
     );
+    const written = new Set(['scheme', 'endpoint', 'legalScheme', 'legal', 'vat'].map(at));
+    fieldset.addEventListener('focusout', (event) => {
+      if (event.target instanceof Element && written.has(event.target.id)) {
+        tidyAll();
+      }
+    });
+    return fieldset;
   }
 
   function lineRow(index: number): HTMLElement {
@@ -267,6 +470,8 @@ export function mount(root: HTMLElement, env: Env): Handle {
         text.quantity,
         () => line().quantity,
         (v) => (line().quantity = v),
+        'text',
+        { numeric: true, hint: understood(() => line().quantity, 4) },
       ),
       choose(
         at('unit'),
@@ -281,6 +486,8 @@ export function mount(root: HTMLElement, env: Env): Handle {
         text.price,
         () => line().price,
         (v) => (line().price = v),
+        'text',
+        { numeric: true, hint: understood(() => line().price, 4, 2) },
       ),
       choose(
         at('discountKind'),
@@ -298,9 +505,11 @@ export function mount(root: HTMLElement, env: Env): Handle {
       ),
       input(
         at('discount'),
-        text.discount,
+        text.discountValue,
         () => line().discount,
         (v) => (line().discount = v),
+        'text',
+        { numeric: true, hint: understood(() => line().discount, 2) },
       ),
       choose(
         at('category'),
@@ -318,6 +527,8 @@ export function mount(root: HTMLElement, env: Env): Handle {
         text.rate,
         () => line().rate,
         (v) => (line().rate = v),
+        'text',
+        { numeric: true, hint: understood(() => line().rate, 2) },
       ),
       h('div', { 'data-field': at('total') }, h('span', {}, text.amount), amount),
       remove,
@@ -332,6 +543,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
     for (const key of [...errors.keys()]) {
       if (key.startsWith('line-')) {
         errors.delete(key);
+        hints.delete(key);
       }
     }
     linesHost.replaceChildren(...form.lines.map((_line, index) => lineRow(index)));
@@ -366,6 +578,8 @@ export function mount(root: HTMLElement, env: Env): Handle {
 
   function build(): void {
     errors.clear();
+    hints.clear();
+    reasonsHost.replaceChildren();
     const addLine = h('button', { type: 'button' }, text.addLine);
     addLine.addEventListener('click', () => {
       form.lines.push(blankLine());
@@ -495,24 +709,51 @@ export function mount(root: HTMLElement, env: Env): Handle {
   }
 
   function visible(issue: Issue): boolean {
-    return attempted || touched.has(issue.field);
+    return attempted || touched.has(issue.field) || issue.choices !== undefined;
   }
 
   function showErrors(): void {
-    const byField = new Map<string, string>();
+    const byField = new Map<string, Issue>();
     for (const issue of outcome.status === 'ready' ? [] : outcome.issues) {
       if (visible(issue) && !byField.has(issue.field)) {
-        byField.set(issue.field, issue.message);
+        byField.set(issue.field, issue);
       }
     }
     for (const [id, error] of errors) {
-      const message = byField.get(id) ?? '';
-      error.textContent = message;
-      document.getElementById(id)?.toggleAttribute('aria-invalid', message !== '');
-      if (message !== '') {
-        document.getElementById(id)?.setAttribute('aria-invalid', 'true');
+      const issue = byField.get(id);
+      const control = document.getElementById(id);
+      const shown =
+        issue === undefined
+          ? (hints.get(id)?.() ?? '')
+          : `${issue.message}|${(issue.choices ?? []).join('|')}`;
+      const signature = `${issue === undefined ? 'hint' : 'error'}:${shown}`;
+      if (issue === undefined) {
+        control?.removeAttribute('aria-invalid');
       } else {
-        document.getElementById(id)?.removeAttribute('aria-invalid');
+        control?.setAttribute('aria-invalid', 'true');
+      }
+      if (error.dataset['signature'] === signature) {
+        continue;
+      }
+      error.dataset['signature'] = signature;
+      error.replaceChildren();
+      if (issue === undefined) {
+        error.dataset['kind'] = 'hint';
+        error.textContent = shown;
+        continue;
+      }
+      error.dataset['kind'] = 'error';
+      error.append(issue.message);
+      for (const choice of issue.choices ?? []) {
+        const button = h('button', { type: 'button' }, choice);
+        button.addEventListener('click', () => {
+          if (control instanceof HTMLInputElement) {
+            control.value = choice;
+            control.dispatchEvent(new Event('input', { bubbles: true }));
+            control.focus();
+          }
+        });
+        error.append(button);
       }
     }
   }
@@ -522,11 +763,23 @@ export function mount(root: HTMLElement, env: Env): Handle {
   }
 
   function focusField(id: string): void {
+    const wanted = id === 'lines' ? 'line-0-name' : id;
     touched.add(id);
+    touched.add(wanted);
     showErrors();
-    const target = document.getElementById(id);
+    const target = document.getElementById(wanted);
+    target?.closest('details')?.setAttribute('open', '');
     target?.focus();
     target?.scrollIntoView({ block: 'center' });
+  }
+
+  function failFirst(): void {
+    attempted = true;
+    showErrors();
+    const firstIssue = outcome.status === 'ready' ? undefined : outcome.issues[0];
+    if (firstIssue !== undefined) {
+      focusField(firstIssue.field);
+    }
   }
 
   function paintLedger(): void {
@@ -535,12 +788,12 @@ export function mount(root: HTMLElement, env: Env): Handle {
     const complete = usable.length === amounts.length && usable.length > 0;
     const totals = complete ? totalsOf(usable) : undefined;
     const money = (value: Parameters<typeof grouped>[0] | undefined): string =>
-      value === undefined ? '-' : `${grouped(value, 2)} ${form.currency}`;
+      value === undefined ? '-' : `${grouped(value, 2, marks)} ${form.currency}`;
     form.lines.forEach((_line, index) => {
       const out = document.getElementById(`line-${index}-amount`);
       const item = amounts[index];
       if (out !== null) {
-        out.textContent = item === undefined ? '-' : grouped(item.net, 2);
+        out.textContent = item === undefined ? '-' : grouped(item.net, 2, marks);
       }
     });
     const rows: HTMLElement[] = [row(text.withoutVat, money(totals?.lines))];
@@ -559,31 +812,36 @@ export function mount(root: HTMLElement, env: Env): Handle {
       for (const issue of outcome.issues) {
         const go = h('button', { type: 'button' }, text.goThere);
         go.addEventListener('click', () => focusField(issue.field));
-        items.push(h('li', { 'data-refused': issue.refused }, h('span', {}, issue.message), go));
+        items.push(
+          h(
+            'li',
+            { 'data-refused': issue.refused },
+            h('span', {}, issue.message),
+            h('small', {}, issue.rule),
+            go,
+          ),
+        );
       }
     } else {
       status.textContent = `Not checked: ${outcome.failed.join(', ')}`;
     }
     const download = h('button', { type: 'button', 'data-primary': true }, text.download);
     download.addEventListener('click', () => {
-      attempted = true;
-      showErrors();
       if (outcome.status !== 'ready') {
-        const firstIssue = outcome.issues[0];
-        if (firstIssue !== undefined) {
-          focusField(firstIssue.field);
-        }
+        failFirst();
         return;
       }
+      attempted = true;
+      showErrors();
       env.save(fileName(outcome.form), toXml(outcome.form));
     });
     const printButton = h('button', { type: 'button' }, text.print);
     printButton.addEventListener('click', () => {
-      attempted = true;
-      showErrors();
-      if (outcome.status === 'ready') {
-        env.print();
+      if (outcome.status !== 'ready') {
+        failFirst();
+        return;
       }
+      env.print();
     });
     const rule = ruleState(env.today());
     ledger.replaceChildren(
@@ -613,11 +871,12 @@ export function mount(root: HTMLElement, env: Env): Handle {
         .querySelector(`[data-field="line-${index}-discount"]`)
         ?.toggleAttribute('hidden', line.discountKind === 'none');
     });
-    sheetHost.replaceChildren(...renderSheet(form, outcome));
+    sheetHost.replaceChildren(...renderSheet(outcome, marks));
   }
 
   function set(next: Form): void {
     form = structuredClone(next);
+    own.clear();
     touched.clear();
     attempted = false;
     build();
@@ -659,8 +918,8 @@ export function mount(root: HTMLElement, env: Env): Handle {
         return;
       }
       const before = form;
-      set(startFrom(result.value));
-      show('Opened as a start. Number and dates are empty', before);
+      set({ ...startFrom(result.value), issueDate: env.today() });
+      show('Opened as a start. Number and due date are empty', before);
     }),
     pick(text.openSeller, '.json,application/json', (content) => {
       const result = readSellerFile(content);
@@ -675,7 +934,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
         iban: result.value.iban,
         terms: result.value.terms,
       });
-      show('', before);
+      show('Seller opened', before);
     }),
     saveSeller,
   );

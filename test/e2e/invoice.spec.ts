@@ -201,3 +201,62 @@ for (const [width, height] of [
     await expectAccessible(page);
   });
 }
+
+test('a price with two readings is never guessed, and one click decides', async ({ page }) => {
+  await page.locator('#line-0-price').fill('1.250');
+  await expect(page.locator('#line-0-price-error')).toContainText('1.250');
+  await expect(page.locator('#ledger')).toContainText('Total without VAT-');
+  await page
+    .locator('#line-0-price-error')
+    .getByRole('button', { name: '1250', exact: true })
+    .click();
+  await expect(page.locator('#line-0-price')).toHaveValue('1250');
+  await expect(page.locator('#ledger')).toContainText('Total without VAT1,250.00 EUR');
+});
+
+test('the print is dark on light also in a dark browser, and a long word stays on the paper', async ({
+  page,
+}) => {
+  await fill(page, {
+    ...invoice,
+    'line-0-name': `Link ${'x'.repeat(90)}`,
+    'line-0-price': '99999999.99',
+    'line-0-quantity': '9999',
+  });
+  await page.emulateMedia({ media: 'print', colorScheme: 'dark' });
+  await page.setViewportSize({ width: 794, height: 1123 });
+  const sheet = page.locator('#sheet');
+  await expect(sheet).toBeVisible();
+  const colour = await sheet
+    .locator('p')
+    .first()
+    .evaluate((element) => getComputedStyle(element).color);
+  const [red = 255, green = 255, blue = 255] = colour.match(/[\d.]+/g)?.map(Number) ?? [];
+  expect(red + green + blue).toBeLessThan(300);
+  const background = await page.evaluate(
+    () => getComputedStyle(document.documentElement).backgroundColor,
+  );
+  expect(['rgba(0, 0, 0, 0)', 'transparent']).toContain(background);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(794);
+  const outside = await sheet
+    .locator('td, th, dd, p')
+    .evaluateAll((items) =>
+      items
+        .filter((item) => item.getBoundingClientRect().right > 794 + 1)
+        .map((item) => item.textContent),
+    );
+  expect(outside).toEqual([]);
+  const align = await sheet
+    .locator('[data-role=lines] tbody td:last-child')
+    .first()
+    .evaluate((element) => getComputedStyle(element).textAlign);
+  expect(['right', 'end']).toContain(align);
+});
+
+test('the contact has an arrow in every engine', async ({ page }) => {
+  const display = await page
+    .locator('summary')
+    .first()
+    .evaluate((element) => getComputedStyle(element).display);
+  expect(display).toBe('list-item');
+});
