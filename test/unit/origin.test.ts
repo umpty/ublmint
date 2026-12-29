@@ -57,7 +57,13 @@ function press(label: string): boolean {
   return found !== undefined;
 }
 
-const customers = ['Next Customer BV', 'Fennel Works BV', 'Harbor Test GmbH'];
+const customers = [
+  'Next Customer BV',
+  'Fennel Works BV',
+  'Harbor Test GmbH',
+  'Klant A ',
+  ' Klant  B',
+];
 const registrations = ['', '87654329'];
 const vats = ['', 'NL123456782B01', 'DE123456788'];
 const countries = ['NL', 'DE', 'CH', 'BE'];
@@ -138,14 +144,14 @@ describe('where an address comes from', () => {
         let undo: Map<Side, Typed> | undefined;
         const read = (side: Side): Typed => ({
           endpoint: control(`${side}-endpoint`).value,
-          name: control(`${side}-name`).value,
+          name: normalise(handle.form())[side].name,
           country: control(`${side}-country`).value,
         });
         for (const { step, side, pick } of run) {
           for (const [each, mine] of typed) {
             typed.set(each, {
               endpoint: mine.endpoint,
-              name: mine.name === '' ? control(`${each}-name`).value : mine.name,
+              name: mine.name === '' ? normalise(handle.form())[each].name : mine.name,
               country: mine.country === '' ? control(`${each}-country`).value : mine.country,
             });
           }
@@ -205,6 +211,10 @@ describe('where an address comes from', () => {
             if (found instanceof HTMLButtonElement) {
               found.click();
               typed.set(side, read(side));
+              expect(
+                document.getElementById(`${side}-endpoint-error`)?.textContent,
+                `one click answers, after ${run.map((item) => item.step).join()}`,
+              ).not.toContain('before the customer changed');
             }
           } else {
             write('number', '2026-070');
