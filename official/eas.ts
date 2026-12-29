@@ -19,11 +19,9 @@ if (codes.length < 50) {
   throw new Error(`only ${codes.length} codes in ${address}`);
 }
 const target = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'eas.ts');
-const rows = codes
-  .map(({ code, name }) => `  { code: '${code}', name: ${JSON.stringify(name)} },`)
-  .join('\n');
+const rows = codes.map(({ code }) => `  '${code}',`).join('\n');
 writeFileSync(
   target,
-  `/** Electronic address schemes of Peppol BIS Billing ${version}. Made by official/eas.ts, never by hand. */\nexport const easVersion = '${version}';\n\nexport const eas: readonly { readonly code: string; readonly name: string }[] = [\n${rows}\n];\n`,
+  `/** Electronic address schemes of Peppol BIS Billing ${version}. Made by official/eas.ts, never by hand. */\nexport const easVersion = '${version}';\n\nexport const eas: readonly string[] = [\n${rows}\n];\n`,
 );
 console.log(`${codes.length} schemes of Peppol BIS Billing ${version} written`);

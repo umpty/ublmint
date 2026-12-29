@@ -372,7 +372,7 @@ describe('4. Germany and the other addresses', () => {
 
   test('every country has an address of its own, and every code is in the official list', () => {
     expect(easVersion).toBe('3.1.0');
-    const official = new Set(eas.map((entry) => entry.code));
+    const official = new Set(eas);
     expect(schemes.filter((entry) => !official.has(entry.code))).toEqual([]);
     for (const [country, codes] of Object.entries(nationalSchemes)) {
       expect(codes.length, country).toBeGreaterThan(0);
