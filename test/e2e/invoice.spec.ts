@@ -289,34 +289,89 @@ function invoiceOf(lines: Form['lines']): Form {
   return { ...structuredClone(found), lines };
 }
 
-test('every sheet of a long invoice fits a page, in every engine, and has its number and column heads', async ({
-  page,
-}) => {
-  test.slow();
-  const lines = Array.from({ length: 70 }, (_unused, index) => ({
-    ...blankLine(),
-    name: `Line ${index + 1} ${'of the work '.repeat(index % 7)}`.trim(),
-    price: '10.50',
-  }));
-  await open(page, invoiceOf(lines));
-  await page.setViewportSize({ width: 718, height: 1000 });
-  await page.emulateMedia({ media: 'print' });
-  const sheets = await page.locator('#sheet [data-page]').evaluateAll((items) =>
-    items.map((item) => ({
-      height: item.getBoundingClientRect().height,
-      head: item.querySelector('[data-role=head]')?.textContent ?? '',
-      heads: item.querySelectorAll('[data-role=lines] thead th').length,
-      rows: item.querySelectorAll('[data-role=lines] tbody tr').length,
-    })),
-  );
-  expect(sheets.length).toBeGreaterThan(3);
-  sheets.forEach((sheet, index) => {
-    expect(sheet.height, `sheet ${index + 1} rows ${sheet.rows}`).toBeLessThanOrEqual(940);
-    expect(sheet.head).toBe(`Invoice 2026-070, page ${index + 1} of ${sheets.length}`);
-    expect(sheet.heads).toBe(sheet.rows > 0 ? 6 : 0);
+const papers = [
+  { name: 'A4', width: 717, height: 1046 },
+  { name: 'Letter', width: 740, height: 979 },
+];
+
+const descriptions: Record<string, (index: number) => string> = {
+  capitals: (index) =>
+    `REGEL ${String(index + 1).padStart(3, '0')} ONDERHOUDSWERKZAAMHEDEN WARMWATERINSTALLATIE HOOFDGEBOUW`,
+  word: (index) => `W${index + 1}${'X'.repeat(90)}`,
+  plain: (index) => `Line ${index + 1} ${'of the work '.repeat(index % 7)}`.trim(),
+};
+
+for (const kind of Object.keys(descriptions)) {
+  for (const count of [1, 3, 8, 20, 40]) {
+    test(`${count} lines of ${kind}: every sheet fits A4 and Letter and has its number and column heads`, async ({
+      page,
+      browserName,
+    }) => {
+      test.slow();
+      const describe = descriptions[kind] ?? ((index: number) => `Line ${index}`);
+      const lines = Array.from({ length: count }, (_unused, index) => ({
+        ...blankLine(),
+        name: describe(index),
+        price: '10.50',
+      }));
+      await open(page, invoiceOf(lines));
+      await page.emulateMedia({ media: 'print' });
+      for (const paper of papers) {
+        await page.setViewportSize({ width: paper.width, height: 1000 });
+        const sheets = await page.locator('#sheet [data-page]').evaluateAll((items) =>
+          items.map((item) => ({
+            height: item.getBoundingClientRect().height,
+            head: item.querySelector('[data-role=head]')?.textContent ?? '',
+            heads: item.querySelectorAll('[data-role=lines] thead th').length,
+            rows: item.querySelectorAll('[data-role=lines] tbody tr').length,
+          })),
+        );
+        expect(sheets.length).toBeLessThanOrEqual(9);
+        if (count <= 3 && kind === 'plain') {
+          expect(sheets.length, 'a few lines fit one sheet').toBe(1);
+        }
+        sheets.forEach((sheet, index) => {
+          expect(sheet.height, `${paper.name} sheet ${index + 1}`).toBeLessThanOrEqual(
+            paper.height,
+          );
+          expect(sheet.head).toBe(`Invoice 2026-070, page ${index + 1} of ${sheets.length}`);
+          expect(sheet.heads).toBe(sheet.rows > 0 ? 6 : 0);
+        });
+        expect(sheets.reduce((total, sheet) => total + sheet.rows, 0)).toBe(count);
+        if (browserName === 'chromium') {
+          const pdf = await page.pdf({ format: paper.name === 'A4' ? 'A4' : 'Letter' });
+          const pages = pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? [];
+          expect(pages.length, `${paper.name} pages in the PDF`).toBe(sheets.length);
+        }
+      }
+    });
+  }
+}
+
+for (const quantity of ['12345.6789', '9876543210.1234']) {
+  test(`a long quantity (${quantity}) never prints over the price`, async ({ page }) => {
+    await open(
+      page,
+      invoiceOf([{ ...blankLine(), name: 'Pipe', quantity, unit: 'MTR', price: '10.50' }]),
+    );
+    await page.setViewportSize({ width: 717, height: 1000 });
+    await page.emulateMedia({ media: 'print' });
+    const overlap = await page.locator('#sheet [data-role=lines] tbody tr').evaluate((row) => {
+      const cells = [...row.querySelectorAll('td')];
+      return cells.flatMap((cell, index) => {
+        const next = cells[index + 1];
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        const box = [...range.getClientRects()].reduce((end, rect) => Math.max(end, rect.right), 0);
+        const edge = cell.getBoundingClientRect().right;
+        return box > edge + 0.5 || (next !== undefined && box > next.getBoundingClientRect().left)
+          ? [`${cell.textContent} runs to ${Math.round(box)} of ${Math.round(edge)}`]
+          : [];
+      });
+    });
+    expect(overlap).toEqual([]);
   });
-  expect(sheets.reduce((total, sheet) => total + sheet.rows, 0)).toBe(70);
-});
+}
 
 for (const currency of ['EUR', 'HUF', 'SEK', 'GBP']) {
   test(`printed amounts never break over two lines, from a hundred thousand up, in ${currency}`, async ({
@@ -341,23 +396,25 @@ for (const currency of ['EUR', 'HUF', 'SEK', 'GBP']) {
     ]);
     form.currency = currency;
     await open(page, form);
-    await page.setViewportSize({ width: 718, height: 1000 });
     await page.emulateMedia({ media: 'print' });
-    const broken = await page
-      .locator('#sheet td:not(:first-child), #sheet dd')
-      .evaluateAll((cells) =>
-        cells
-          .filter((cell) => {
-            const range = document.createRange();
-            range.selectNodeContents(cell);
-            const tops = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
-            return tops.size > 1 || cell.getBoundingClientRect().right > 720;
-          })
-          .map(
-            (cell) =>
-              `${cell.textContent} right ${Math.round(cell.getBoundingClientRect().right)} of ${innerWidth}, ${cell.tagName}`,
-          ),
+    for (const width of [718, 640]) {
+      await page.setViewportSize({ width, height: 1000 });
+      const broken = await page.locator('#sheet td:nth-child(n+3), #sheet dd').evaluateAll(
+        (cells, wide) =>
+          cells
+            .filter((cell) => {
+              const range = document.createRange();
+              range.selectNodeContents(cell);
+              const tops = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
+              return tops.size > 1 || (wide && cell.getBoundingClientRect().right > 720);
+            })
+            .map(
+              (cell) =>
+                `${cell.textContent} right ${Math.round(cell.getBoundingClientRect().right)} of ${innerWidth}, ${cell.tagName}`,
+            ),
+        width === 718,
       );
-    expect(broken).toEqual([]);
+      expect(broken, `at ${width}`).toEqual([]);
+    }
   });
 }

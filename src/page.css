@@ -398,6 +398,19 @@ output[data-role="amount"] {
   display: none;
 }
 
+.sheet {
+  font-size: var(--text-small);
+  line-height: var(--line-body);
+  overflow-wrap: anywhere;
+}
+
+.sheet[data-gauge] {
+  display: block;
+  position: absolute;
+  inset-inline-start: -100000px;
+  visibility: hidden;
+}
+
 @media (--desktop) {
   body {
     padding: var(--space-6);
@@ -435,133 +448,135 @@ output[data-role="amount"] {
 
   .sheet {
     display: block;
-    font-size: var(--text-small);
-    line-height: var(--line-body);
-    overflow-wrap: anywhere;
   }
+}
 
-  .sheet [data-page] {
-    break-before: page;
-    break-inside: avoid;
-  }
+.sheet [data-page] {
+  break-before: page;
+  break-inside: avoid;
+}
 
-  .sheet [data-page="1"] {
-    break-before: auto;
-  }
+.sheet [data-page="1"] {
+  break-before: auto;
+}
 
-  .sheet [data-page] > * {
-    margin-block-end: var(--space-4);
-  }
+.sheet [data-page] > * {
+  margin-block-end: var(--space-4);
+}
 
-  .sheet [data-role="head"] {
-    color: var(--text-muted);
-  }
+.sheet [data-role="head"] {
+  color: var(--text-muted);
+}
 
-  .sheet h1 {
-    font-size: var(--text-title);
-  }
+.sheet h1 {
+  font-size: var(--text-title);
+}
 
-  .sheet h2 {
-    margin-block-end: var(--space-1);
-    font-size: var(--text-body);
-  }
+.sheet h2 {
+  margin-block-end: var(--space-1);
+  font-size: var(--text-body);
+}
 
-  .sheet [data-row] {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-5);
-  }
+.sheet [data-row] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+}
 
-  .sheet table {
-    inline-size: 100%;
-    table-layout: fixed;
-    border-collapse: collapse;
-  }
+.sheet table {
+  inline-size: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
 
-  .sheet th,
-  .sheet td {
-    padding: var(--space-2);
-    border-block-end: var(--border-thin) solid var(--border);
-    text-align: start;
-    vertical-align: top;
-    overflow-wrap: anywhere;
-  }
+.sheet th,
+.sheet td {
+  padding: var(--space-2);
+  border-block-end: var(--border-thin) solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
 
-  .sheet th {
-    border-block-end: var(--border-thick) solid var(--text);
-    font-weight: var(--weight-strong);
-  }
+.sheet th {
+  border-block-end: var(--border-thick) solid var(--text);
+  font-weight: var(--weight-strong);
+}
 
-  .sheet [data-wide="true"] td,
-  .sheet [data-wide="true"] th {
-    font-size: var(--text-tiny);
-  }
+.sheet [data-wide="true"] td,
+.sheet [data-wide="true"] th {
+  font-size: var(--text-tiny);
+}
 
-  .sheet [data-role="lines"] th:not(:first-child),
-  .sheet [data-role="lines"] td:not(:first-child),
-  .sheet [data-role="vat"] th:not(:first-child),
-  .sheet [data-role="vat"] td:not(:first-child) {
-    text-align: end;
-    font-variant-numeric: tabular-nums;
-  }
+.sheet [data-role="lines"] th:not(:first-child),
+.sheet [data-role="lines"] td:not(:first-child),
+.sheet [data-role="vat"] th:not(:first-child),
+.sheet [data-role="vat"] td:not(:first-child) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
 
-  .sheet [data-role="lines"] th:first-child {
-    inline-size: 27%;
-  }
+.sheet [data-role="lines"] th:first-child {
+  inline-size: 24%;
+}
 
-  .sheet [data-role="lines"] th:nth-child(2) {
-    inline-size: 13%;
-  }
+.sheet [data-role="lines"] th:nth-child(2) {
+  inline-size: 16%;
+}
 
-  .sheet [data-role="lines"] th:nth-child(3) {
-    inline-size: 16%;
-  }
+.sheet [data-role="lines"] th:nth-child(3) {
+  inline-size: 16%;
+}
 
-  .sheet [data-role="lines"] th:nth-child(4) {
-    inline-size: 13%;
-  }
+.sheet [data-role="lines"] th:nth-child(4) {
+  inline-size: 13%;
+}
 
-  .sheet [data-role="lines"] th:nth-child(5) {
-    inline-size: 11%;
-  }
+.sheet [data-role="lines"] th:nth-child(5) {
+  inline-size: 11%;
+}
 
-  .sheet [data-role="lines"] th:nth-child(6) {
-    inline-size: 20%;
-  }
+.sheet [data-role="lines"] th:nth-child(6) {
+  inline-size: 20%;
+}
 
-  .sheet [data-role="lines"] td:not(:first-child),
-  .sheet [data-role="vat"] td:not(:first-child),
-  .sheet dd {
-    white-space: nowrap;
-  }
+.sheet [data-role="lines"] td:not(:first-child),
+.sheet [data-role="vat"] td:not(:first-child),
+.sheet dd {
+  white-space: nowrap;
+}
 
-  .sheet dl {
-    display: grid;
-    gap: var(--space-1);
-    margin-inline-start: auto;
-    max-inline-size: 30rem;
-    font-variant-numeric: tabular-nums;
-  }
+.sheet [data-role="lines"] td:nth-child(2) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
-  .sheet dl[data-wide="true"] {
-    font-size: var(--text-tiny);
-  }
+.sheet dl {
+  display: grid;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+  max-inline-size: 30rem;
+  font-variant-numeric: tabular-nums;
+}
 
-  .sheet dl > div {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--space-4);
-  }
+.sheet dl[data-wide="true"] {
+  font-size: var(--text-tiny);
+}
 
-  .sheet dd {
-    text-align: end;
-    overflow-wrap: anywhere;
-  }
+.sheet dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
 
-  .sheet dl > [data-strong="true"] {
-    padding-block: var(--space-2);
-    border-block: var(--border-thick) solid var(--text);
-    font-size: var(--text-large);
-    font-weight: var(--weight-strong);
-  }
+.sheet dd {
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.sheet dl > [data-strong="true"] {
+  padding-block: var(--space-2);
+  border-block: var(--border-thick) solid var(--text);
+  font-size: var(--text-large);
+  font-weight: var(--weight-strong);
 }
