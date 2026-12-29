@@ -11,7 +11,7 @@ import { schemeOf } from './schemes.ts';
  * Heights in pixels, measured in the print layout of Chromium, WebKit and Firefox (they agree): what a sheet may hold,
  * what the first sheet holds before its lines, what every other sheet holds before its lines.
  */
-const pageLimit = 940;
+const pageLimit = 880;
 const firstBase = 21 + 35 + 21 + 22 + 80 + 59;
 const laterBase = 100;
 const rowBase = 17;
