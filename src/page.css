@@ -474,6 +474,18 @@ output[data-role="amount"] {
     font-weight: var(--weight-strong);
   }
 
+  .sheet [data-role="frame"] > thead > tr > th {
+    padding-inline: 0;
+    border-block-end: var(--border-thin) solid var(--border);
+    color: var(--text-muted);
+    font-size: var(--text-small);
+  }
+
+  .sheet [data-role="frame"] > tbody > tr > td {
+    padding: var(--space-3) 0 0;
+    border: 0;
+  }
+
   .sheet [data-role="lines"] th:not(:first-child),
   .sheet [data-role="lines"] td:not(:first-child),
   .sheet [data-role="vat"] th:not(:first-child),

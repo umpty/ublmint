@@ -2,7 +2,7 @@ import { lineAmounts, totalsOf } from './calc.ts';
 import { type Category, categories, countries, currencies, nationalRules, units } from './codes.ts';
 import { compare, dec, isZero, parse, readings } from './decimal.ts';
 import { type Form, normalise, type PartyForm, reasonOf } from './model.ts';
-import { schemeOf } from './schemes.ts';
+import { addressFromVat, schemeOf, vatFormOf } from './schemes.ts';
 
 export type Issue = {
   readonly field: string;
@@ -101,16 +101,39 @@ export function validVat(text: string): boolean {
   if (!countries.some((country) => country.code === text.slice(0, 2))) {
     return false;
   }
-  if (text.startsWith('NL')) {
-    return /^NL\d{9}B\d{2}$/.test(text);
+  const form = vatFormOf(text);
+  if (form !== undefined && !form.pattern.test(text)) {
+    return false;
   }
   if (text.startsWith('BE')) {
     return validBelgian(text.slice(2));
   }
   if (text.startsWith('LU')) {
-    return /^LU\d{8}$/.test(text) && Number(text.slice(2, 8)) % 89 === Number(text.slice(8, 10));
+    return Number(text.slice(2, 8)) % 89 === Number(text.slice(8, 10));
   }
   return true;
+}
+
+/** The check of Swedish organisation numbers, of SIREN and others: the Luhn algorithm. */
+export function validLuhn(digits: string): boolean {
+  if (!/^\d+$/.test(digits)) {
+    return false;
+  }
+  const sum = [...digits].reverse().reduce((total, char, index) => {
+    const value = Number(char) * (index % 2 === 1 ? 2 : 1);
+    return total + (value > 9 ? value - 9 : value);
+  }, 0);
+  return sum % 10 === 0;
+}
+
+/** The check of Norwegian organisation numbers: modulus 11 with the weights 2 to 7 from the right. */
+export function validMod11(digits: string): boolean {
+  if (!/^\d{2,}$/.test(digits) || Number(digits) <= 0) {
+    return false;
+  }
+  const body = [...digits.slice(0, -1)].reverse();
+  const sum = body.reduce((total, char, index) => total + Number(char) * ((index % 6) + 2), 0);
+  return (11 - (sum % 11)) % 11 === Number(digits.slice(-1));
 }
 
 export function validBelgian(digits: string): boolean {
@@ -127,10 +150,16 @@ function identifierFault(scheme: string, id: string, registration = false): bool
   if (scheme === '0088') {
     return !validGln(id);
   }
+  if (scheme === '0007' || scheme === '0002') {
+    return !validLuhn(id);
+  }
+  if (scheme === '0192') {
+    return !validMod11(id);
+  }
   if (scheme === '0208') {
     return !validBelgian(id);
   }
-  return scheme === '9925' && !validBelgian(id.slice(2));
+  return known.code.startsWith('99') && !validVat(id);
 }
 
 function shape(scheme: string, registration = false): string {
@@ -141,6 +170,23 @@ function shape(scheme: string, registration = false): string {
   return registration && !known.registration
     ? 'this scheme is not for a registration number'
     : `${known.label}, ${known.form}`;
+}
+
+/** The address that follows from the registration number or the VAT number, with where it comes from. */
+export function suggestAddress(
+  party: PartyForm,
+): { scheme: string; id: string; from: string } | undefined {
+  if (party.legalId !== '' && !identifierFault(party.legalScheme, party.legalId, true)) {
+    return { scheme: party.legalScheme, id: party.legalId, from: 'registration number' };
+  }
+  if (party.vat === '' || !validVat(party.vat)) {
+    return undefined;
+  }
+  if (party.vat.startsWith('BE')) {
+    return { scheme: '0208', id: party.vat.slice(2), from: 'VAT number' };
+  }
+  const found = addressFromVat(party.vat);
+  return found === undefined ? undefined : { ...found, from: 'VAT number' };
 }
 
 /** The country the Peppol rules take a party to be in: the prefix of the VAT number first. */

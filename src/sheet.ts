@@ -98,8 +98,9 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
     ready.dueDate === '' ? '' : `Due date: ${ready.dueDate}`,
     ready.terms,
   ].filter((line) => line !== '');
+  const title = `${credit ? 'Credit note' : 'Invoice'} ${ready.number}`;
   const parts: (HTMLElement | '')[] = [
-    h('h1', {}, `${credit ? 'Credit note' : 'Invoice'} ${ready.number}`),
+    h('h1', {}, title),
     h('p', {}, `Date: ${ready.issueDate}`),
     h('div', { 'data-row': 'pair' }, block('Seller', ready.seller), block('Buyer', ready.buyer)),
     references.length === 0 ? '' : h('section', {}, ...references.map((line) => h('p', {}, line))),
@@ -143,5 +144,13 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
       : h('section', {}, h('h2', {}, 'Payment'), ...paying.map((line) => h('p', {}, line))),
     ready.note === '' ? '' : h('section', {}, h('h2', {}, 'Note'), h('p', {}, ready.note)),
   ];
-  return parts.flatMap((item) => (item === '' ? [] : [item]));
+  const content = parts.flatMap((item) => (item === '' ? [] : [item]));
+  return [
+    h(
+      'table',
+      { 'data-role': 'frame' },
+      h('thead', {}, h('tr', {}, h('th', {}, title))),
+      h('tbody', {}, h('tr', {}, h('td', {}, ...content))),
+    ),
+  ];
 }

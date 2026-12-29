@@ -1,5 +1,12 @@
 import { lineAmounts, totalsOf } from './calc.ts';
-import { check, rules as defaultRules, type Issue, type Outcome, type Rule } from './checks.ts';
+import {
+  check,
+  rules as defaultRules,
+  type Issue,
+  type Outcome,
+  type Rule,
+  suggestAddress,
+} from './checks.ts';
 import { categories, countries, currencies, units } from './codes.ts';
 import { grouped, type Marks, marksOf, parse, plain } from './decimal.ts';
 import { h } from './dom.ts';
@@ -11,9 +18,10 @@ import {
   type LineForm,
   normalise,
   type PartyForm,
+  withoutInvisible,
 } from './model.ts';
 import { ruleState } from './rules.ts';
-import { addressFromVat, nationalSchemes, schemeOf, schemesFor } from './schemes.ts';
+import { nationalSchemes, schemeOf, schemesFor } from './schemes.ts';
 import { renderSheet } from './sheet.ts';
 import { text } from './text.ts';
 import { toXml } from './xml.ts';
@@ -86,6 +94,8 @@ function fileName(form: Form): string {
   return `${form.kind === 'credit' ? 'credit-note' : 'invoice'}-${safe === '' ? 'draft' : safe}.xml`;
 }
 
+let unbindPrint: (() => void) | undefined;
+
 export function mount(root: HTMLElement, env: Env): Handle {
   const list = env.rules ?? defaultRules;
   const marks = marksFor(env.locale ?? navigator.language);
@@ -99,6 +109,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
   const errors = new Map<string, HTMLElement>();
   const hints = new Map<string, () => string>();
   const own = new Set<string>();
+  const filled = new Set<string>();
   let outcome: Outcome = check(form, list);
 
   function show(message: string, undo?: Form): void {
@@ -118,6 +129,25 @@ export function mount(root: HTMLElement, env: Env): Handle {
     const dismiss = h('button', { type: 'button' }, text.dismiss);
     dismiss.addEventListener('click', () => show(''));
     notice.append(dismiss);
+  }
+
+  /** Typed or pasted text loses what cannot be seen, so that the screen, the count and the file are one text. */
+  function clean(control: HTMLInputElement | HTMLTextAreaElement): void {
+    const before = control.value;
+    const after = withoutInvisible(before);
+    if (after === before) {
+      return;
+    }
+    const caret = control.selectionStart;
+    control.value = after;
+    if (caret !== null) {
+      try {
+        const at = withoutInvisible(before.slice(0, caret)).length;
+        control.setSelectionRange(at, at);
+      } catch {
+        // a field of a kind that has no caret
+      }
+    }
   }
 
   function field(
@@ -163,6 +193,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
     });
     control.value = get();
     control.addEventListener('input', () => {
+      clean(control);
       put(control.value);
       update();
     });
@@ -186,6 +217,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
     const control = h('textarea', { rows: '2' });
     control.value = get();
     control.addEventListener('input', () => {
+      clean(control);
       put(control.value);
       update();
     });
@@ -264,22 +296,41 @@ export function mount(root: HTMLElement, env: Env): Handle {
       }
     }
 
-    /** While nobody has chosen an address, it follows from the registration number or the VAT number. */
-    function autofill(): void {
+    const usual = (): string => nationalSchemes[form[side].country]?.[0] ?? '';
+
+    /**
+     * An address that the page filled in stays tied to the number it came from, and follows it when the field is left.
+     * An address that somebody typed or opened is never changed.
+     */
+    function refill(): void {
       const party = form[side];
-      if (own.has(at('scheme')) || own.has(at('endpoint')) || party.endpoint !== '') {
+      const mine = own.has(at('scheme')) || own.has(at('endpoint'));
+      if (mine || (party.endpoint !== '' && !filled.has(side))) {
         return;
       }
-      const tidy = normalise(form)[side];
-      const registered = schemeOf(tidy.legalScheme);
-      const found =
-        registered?.pattern.test(tidy.legalId) === true
-          ? { scheme: tidy.legalScheme, id: tidy.legalId }
-          : addressFromVat(tidy.vat);
+      const found = suggestAddress(normalise(form)[side]);
       if (found !== undefined) {
         setControl('scheme', found.scheme);
         setControl('endpoint', found.id);
+        filled.add(side);
+      } else {
+        setControl('endpoint', '');
+        setControl('scheme', usual());
+        filled.delete(side);
       }
+      refreshSchemes();
+    }
+
+    /** What the address says when it was not filled in by the page and the numbers beside it say another. */
+    function differs(): string {
+      const party = normalise(form)[side];
+      const found = suggestAddress(party);
+      if (found === undefined || party.endpoint === '' || filled.has(side)) {
+        return '';
+      }
+      return found.scheme === party.scheme && found.id === party.endpoint
+        ? ''
+        : `Differs from the ${found.from}: ${schemeOf(found.scheme)?.label ?? found.scheme} ${found.id}`;
     }
 
     function tidyAll(): void {
@@ -339,11 +390,11 @@ export function mount(root: HTMLElement, env: Env): Handle {
         input(at('city'), text.city, get('city'), put('city')),
         choose(at('country'), text.country, countryOptions, get('country'), (value) => {
           form[side].country = value;
-          if (!own.has(at('scheme')) && form[side].endpoint === '') {
+          if (!own.has(at('scheme')) && (form[side].endpoint === '' || filled.has(side))) {
             form[side].scheme = nationalSchemes[value]?.[0] ?? '';
           }
           refreshSchemes();
-          autofill();
+          refill();
         }),
       ),
       h(
@@ -356,6 +407,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
           get('scheme'),
           (value) => {
             own.add(at('scheme'));
+            filled.delete(side);
             form[side].scheme = value;
           },
         ),
@@ -364,11 +416,17 @@ export function mount(root: HTMLElement, env: Env): Handle {
           text.endpoint,
           get('endpoint'),
           (value) => {
-            own.add(at('endpoint'));
             form[side].endpoint = value;
+            if (value === '') {
+              own.delete(at('scheme'));
+              own.delete(at('endpoint'));
+            } else {
+              own.add(at('endpoint'));
+              filled.delete(side);
+            }
           },
           'text',
-          { hint: formOf(() => form[side].scheme), extra: find },
+          { hint: () => differs() || formOf(() => form[side].scheme)(), extra: find },
         ),
       ),
       input(
@@ -377,7 +435,6 @@ export function mount(root: HTMLElement, env: Env): Handle {
         get('vat'),
         (value) => {
           form[side].vat = value;
-          autofill();
         },
         'text',
         { hint: vatHint },
@@ -392,7 +449,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
           get('legalScheme'),
           (value) => {
             form[side].legalScheme = value;
-            autofill();
+            refill();
           },
         ),
         input(
@@ -401,7 +458,6 @@ export function mount(root: HTMLElement, env: Env): Handle {
           get('legalId'),
           (value) => {
             form[side].legalId = value;
-            autofill();
           },
           'text',
           { hint: formOf(() => form[side].legalScheme) },
@@ -424,6 +480,10 @@ export function mount(root: HTMLElement, env: Env): Handle {
     fieldset.addEventListener('focusout', (event) => {
       if (event.target instanceof Element && written.has(event.target.id)) {
         tidyAll();
+        if (event.target.id === at('vat') || event.target.id === at('legal')) {
+          refill();
+          update();
+        }
       }
     });
     return fieldset;
@@ -877,6 +937,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
   function set(next: Form): void {
     form = structuredClone(next);
     own.clear();
+    filled.clear();
     touched.clear();
     attempted = false;
     build();
@@ -938,6 +999,24 @@ export function mount(root: HTMLElement, env: Env): Handle {
     }),
     saveSeller,
   );
+
+  /** The browser prints the title and the page number in its own header and footer: the title is then the invoice. */
+  const pageTitle = document.title;
+  const beforePrint = (): void => {
+    if (outcome.status === 'ready') {
+      document.title = `${outcome.form.kind === 'credit' ? 'Credit note' : 'Invoice'} ${outcome.form.number}`;
+    }
+  };
+  const afterPrint = (): void => {
+    document.title = pageTitle;
+  };
+  unbindPrint?.();
+  window.addEventListener('beforeprint', beforePrint);
+  window.addEventListener('afterprint', afterPrint);
+  unbindPrint = () => {
+    window.removeEventListener('beforeprint', beforePrint);
+    window.removeEventListener('afterprint', afterPrint);
+  };
 
   build();
   update();

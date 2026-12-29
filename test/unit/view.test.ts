@@ -661,6 +661,7 @@ describe('the Peppol number', () => {
     start();
     await userEvent.selectOptions(control('buyer-country'), 'NL');
     await userEvent.fill(control('buyer-vat'), 'nl123456782b01');
+    await userEvent.tab();
     expect(control('buyer-scheme').value).toBe('9944');
     expect(control('buyer-endpoint').value).toBe('NL123456782B01');
   });
@@ -670,6 +671,7 @@ describe('the Peppol number', () => {
     await userEvent.selectOptions(control('buyer-country'), 'NL');
     await userEvent.selectOptions(control('buyer-legalScheme'), '0106');
     await userEvent.fill(control('buyer-legal'), '1234 5678');
+    await userEvent.tab();
     expect(control('buyer-scheme').value).toBe('0106');
     expect(control('buyer-endpoint').value).toBe('12345678');
   });
@@ -680,8 +682,8 @@ describe('the Peppol number', () => {
     await userEvent.fill(control('seller-vat'), '0123.456.749');
     await userEvent.fill(control('seller-name'), 'x');
     expect(control('seller-vat').value).toBe('BE0123456749');
-    expect(control('seller-endpoint').value).toBe('BE0123456749');
-    expect(control('seller-scheme').value).toBe('9925');
+    expect(control('seller-endpoint').value).toBe('0123456749');
+    expect(control('seller-scheme').value).toBe('0208');
   });
 
   test('a scheme in front of the number is split off', async () => {
@@ -716,5 +718,200 @@ describe('the Peppol number', () => {
   test('the logo does not reload the page', () => {
     start();
     expect(document.querySelector('.home')?.getAttribute('href')).toBe('#form');
+  });
+});
+
+describe('an address that the page filled in', () => {
+  async function typeAndLeave(id: string, value: string): Promise<void> {
+    await userEvent.clear(control(id));
+    if (value !== '') {
+      await userEvent.type(control(id), value);
+    }
+    await userEvent.tab();
+  }
+
+  test('follows a corrected registration number, and never takes a part of a number', async () => {
+    start();
+    await userEvent.selectOptions(control('buyer-country'), 'NL');
+    await userEvent.selectOptions(control('buyer-legalScheme'), '0106');
+    await userEvent.type(control('buyer-legal'), '12345678');
+    expect(control('buyer-endpoint').value).toBe('');
+    await userEvent.tab();
+    expect(control('buyer-scheme').value).toBe('0106');
+    expect(control('buyer-endpoint').value).toBe('12345678');
+    await typeAndLeave('buyer-legal', '87654321');
+    expect(control('buyer-endpoint').value).toBe('87654321');
+    expect(document.getElementById('buyer-endpoint-error')?.textContent).not.toContain('Differs');
+  });
+
+  test.each([
+    ['RO', '9947', 'RO12345678'],
+    ['LT', '9937', 'LT123456789012'],
+    ['GB', '9932', 'GB123456789012'],
+    ['BG', '9926', 'BG1234567890'],
+    ['CZ', '9929', 'CZ1234567890'],
+    ['IE', '9935', 'IE1234567WA'],
+  ])(
+    'a VAT number of %s is taken whole, when the field is left, and never in parts',
+    async (country, scheme, number) => {
+      start();
+      await userEvent.selectOptions(control('buyer-country'), country);
+      for (const char of number) {
+        await userEvent.type(control('buyer-vat'), char);
+        expect(control('buyer-endpoint').value, `after ${char}`).toBe('');
+      }
+      await userEvent.tab();
+      expect(control('buyer-scheme').value).toBe(scheme);
+      expect(control('buyer-endpoint').value).toBe(number);
+      await typeAndLeave('buyer-vat', '');
+      expect(control('buyer-endpoint').value).toBe('');
+    },
+  );
+
+  test('a Belgian company is addressed by its enterprise number, derived from the VAT number', async () => {
+    start();
+    await userEvent.selectOptions(control('buyer-country'), 'BE');
+    await typeAndLeave('buyer-vat', 'BE0123456749');
+    expect(control('buyer-scheme').value).toBe('0208');
+    expect(control('buyer-endpoint').value).toBe('0123456749');
+  });
+
+  test('a Dutch company: the KvK number wins when it comes, and goes when it goes', async () => {
+    start();
+    await userEvent.selectOptions(control('buyer-country'), 'NL');
+    await typeAndLeave('buyer-vat', 'NL123456782B01');
+    expect(control('buyer-scheme').value).toBe('9944');
+    await userEvent.selectOptions(control('buyer-legalScheme'), '0106');
+    await typeAndLeave('buyer-legal', '12345678');
+    expect(control('buyer-scheme').value).toBe('0106');
+    expect(control('buyer-endpoint').value).toBe('12345678');
+    await typeAndLeave('buyer-legal', '');
+    expect(control('buyer-scheme').value).toBe('9944');
+    expect(control('buyer-endpoint').value).toBe('NL123456782B01');
+    await typeAndLeave('buyer-vat', '');
+    expect(control('buyer-endpoint').value).toBe('');
+    expect(control('buyer-scheme').value).toBe('0106');
+  });
+
+  test('an address that was typed stays, and the page says that the numbers differ', async () => {
+    start();
+    await userEvent.selectOptions(control('buyer-country'), 'NL');
+    await userEvent.type(control('buyer-endpoint'), '11111111');
+    await userEvent.selectOptions(control('buyer-legalScheme'), '0106');
+    await typeAndLeave('buyer-legal', '12345678');
+    expect(control('buyer-endpoint').value).toBe('11111111');
+    expect(document.getElementById('buyer-endpoint-error')?.textContent).toContain(
+      'Differs from the registration number: KvK number 12345678',
+    );
+    await typeAndLeave('buyer-legal', '11111111');
+    expect(document.getElementById('buyer-endpoint-error')?.textContent).not.toContain('Differs');
+  });
+
+  test('an address that was opened from a file is not replaced', async () => {
+    const handle = start();
+    const form = fixture();
+    form.buyer = {
+      ...form.buyer,
+      country: 'BE',
+      vat: 'BE0123456749',
+      scheme: '9925',
+      endpoint: 'BE0123456749',
+    };
+    handle.set(form);
+    await typeAndLeave('buyer-vat', 'BE0123456749');
+    expect(control('buyer-scheme').value).toBe('9925');
+  });
+});
+
+describe('invisible characters', () => {
+  test('pasted into every field they are taken out, and screen, count and file are one text', async () => {
+    for (const index of [0, 1]) {
+      const handle = start();
+      const original = fixture(index);
+      handle.set(original);
+      const before = ledger();
+      const fields = [
+        ...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+          '#form input, #form textarea',
+        ),
+      ].filter((field) => field.type !== 'radio' && field.type !== 'date' && field.type !== 'file');
+      expect(fields.length).toBeGreaterThan(30);
+      for (const field of fields) {
+        const clean = field.value;
+        const polluted = `\u200b${clean.slice(0, 1)}\u202e\u2066${clean.slice(1)}\ufeff\u200d`;
+        field.value = polluted;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        expect(field.value, `${field.id} on the screen`).toBe(clean);
+      }
+      expect(JSON.stringify(handle.form())).toBe(JSON.stringify(original));
+      expect(ledger()).toBe(before);
+      await userEvent.click(button('Download XML'));
+      expect(saved.at(-1)?.content).toBe(toXml(original));
+    }
+  });
+
+  test('a pasted amount is seen as understood and counted', async () => {
+    start();
+    const field = control('line-0-price');
+    field.value = '12\u200b50,50\u202e';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(field.value).toBe('1250,50');
+    expect(document.getElementById('line-0-price-error')?.textContent).toBe('= 1,250.50');
+    expect(ledger()).toContain('Total without VAT1,250.50 EUR');
+  });
+});
+
+describe('the contact, folded', () => {
+  test('Go there opens it for a missing contact name', () => {
+    const handle = start();
+    const form = fixture();
+    form.seller = {
+      ...form.seller,
+      country: 'DE',
+      vat: 'DE123456788',
+      scheme: '9930',
+      endpoint: 'DE123456788',
+      legalScheme: '',
+      legalId: '',
+      contact: '',
+      phone: '',
+      email: '',
+    };
+    handle.set(form);
+    const details = document.querySelectorAll('details')[0];
+    expect(details?.open).toBe(false);
+    const item = [...document.querySelectorAll('[data-role="issues"] li')].find((entry) =>
+      entry.textContent?.includes('DE-R-005'),
+    );
+    item?.querySelector('button')?.click();
+    expect(details?.open).toBe(true);
+    expect(document.activeElement?.id).toBe('seller-contact');
+  });
+});
+
+describe('the print', () => {
+  test('has the invoice number on every page, and the title that the browser prints with the page number', () => {
+    const handle = start();
+    handle.set(fixture());
+    expect(document.querySelector('#sheet [data-role="frame"] > thead')?.textContent).toBe(
+      'Invoice 2026-001',
+    );
+    const title = document.title;
+    window.dispatchEvent(new Event('beforeprint'));
+    expect(document.title).toBe('Invoice 2026-001');
+    window.dispatchEvent(new Event('afterprint'));
+    expect(document.title).toBe(title);
+  });
+
+  test('keeps the title when there is nothing to print, and names a credit note', () => {
+    document.title = 'Page';
+    const handle = start();
+    const title = document.title;
+    window.dispatchEvent(new Event('beforeprint'));
+    expect(document.title).toBe(title);
+    handle.set(fixture(1));
+    window.dispatchEvent(new Event('beforeprint'));
+    expect(document.title).toBe('Credit note CN-2026-001');
+    window.dispatchEvent(new Event('afterprint'));
   });
 });

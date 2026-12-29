@@ -26,3 +26,4 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: make official COUNT=1000 SEED=${{ github.run_number }}
+      - run: node official/vat.ts

@@ -1,7 +1,8 @@
 import * as fc from 'fast-check';
+import { validLuhn, validMod11 } from '../../src/checks.ts';
 import { categories, countries, currencies, units } from '../../src/codes.ts';
 import { blankParty, type Form, type LineForm, type PartyForm } from '../../src/model.ts';
-import { schemeOf, schemes } from '../../src/schemes.ts';
+import { nationalSchemes, schemeOf, schemes } from '../../src/schemes.ts';
 
 const names = [
   'Fennel Works',
@@ -66,6 +67,26 @@ function identifier(scheme: string): fc.Arbitrary<string> {
       return digits(9).map((value) => `DE${value}`);
     case '9957':
       return fc.tuple(digits(2), digits(9)).map(([a, b]) => `FR${a}${b}`);
+    case '0007':
+    case '0002': {
+      const length = scheme === '0007' ? 9 : 8;
+      return digits(length).chain((base) =>
+        fc.constantFrom(
+          ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+            .filter((check) => validLuhn(`${base}${check}`))
+            .map((check) => `${base}${check}`),
+        ),
+      );
+    }
+    case '0192':
+      return digits(8)
+        .filter((base) =>
+          [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].some((check) => validMod11(`${base}${check}`)),
+        )
+        .map(
+          (base) =>
+            `${base}${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].find((check) => validMod11(`${base}${check}`))}`,
+        );
     case '9938':
       return fc
         .integer({ min: 0, max: 999999 })
@@ -80,15 +101,8 @@ function identifier(scheme: string): fc.Arbitrary<string> {
 }
 
 function vatFor(country: string): fc.Arbitrary<string> {
-  if (country === 'NL') {
-    return identifier('9944');
-  }
-  if (country === 'LU') {
-    return fc
-      .integer({ min: 0, max: 999999 })
-      .map((value) => `LU${String(value).padStart(6, '0')}${String(value % 89).padStart(2, '0')}`);
-  }
-  return digits(9).map((value) => `${country}${value}`);
+  const code = nationalSchemes[country]?.find((entry) => entry.startsWith('99'));
+  return code === undefined ? digits(9).map((value) => `${country}${value}`) : identifier(code);
 }
 
 const countryCodes = countries.map((country) => country.code);

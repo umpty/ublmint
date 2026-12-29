@@ -58,7 +58,7 @@ def value(node, path):
 
 def same(problems, label, got, want):
     if got != want:
-        problems.append(f"{label}: file {got!r} form {want!r}")
+        problems.append(f"{label} differs")
 
 
 def party_problems(problems, root, tag, side):
@@ -110,7 +110,7 @@ def field_problems(form, root):
     party_problems(problems, root, "AccountingCustomerParty", form["buyer"])
     for node in root.iter():
         if node.get("currencyID") and node.get("currencyID") != form["currency"]:
-            problems.append(f"currencyID {node.get('currencyID')} in {node.tag.split('}')[1]}")
+            problems.append(f"currencyID of {node.tag.split('}')[1]} differs")
     tag = "cac:CreditNoteLine" if credit else "cac:InvoiceLine"
     nodes = root.findall(tag, NS)
     same(problems, "line count", len(nodes), len(form["lines"]))
@@ -119,11 +119,11 @@ def field_problems(form, root):
         same(problems, label + " id", value(node, "cbc:ID"), str(index + 1))
         quantity = node.find("cbc:CreditedQuantity" if credit else "cbc:InvoicedQuantity", NS)
         if Decimal(quantity.text) != number(line["quantity"]):
-            problems.append(f"{label} quantity {quantity.text} form {line['quantity']}")
+            problems.append(f"{label} quantity differs")
         same(problems, label + " unit", quantity.get("unitCode"), line["unit"])
         same(problems, label + " name", value(node, "cac:Item/cbc:Name"), line["name"])
         if Decimal(value(node, "cac:Price/cbc:PriceAmount")) != number(line["price"]):
-            problems.append(f"{label} price {value(node, 'cac:Price/cbc:PriceAmount')} form {line['price']}")
+            problems.append(f"{label} price differs")
         tax = node.find("cac:Item/cac:ClassifiedTaxCategory", NS)
         same(problems, label + " category", value(tax, "cbc:ID"), line["category"])
         percent = value(tax, "cbc:Percent")
@@ -132,7 +132,7 @@ def field_problems(form, root):
         else:
             want = number(line["rate"]) if line["category"] == "S" else Decimal(0)
             if percent == "" or Decimal(percent) != want:
-                problems.append(f"{label} percent {percent!r} want {want}")
+                problems.append(f"{label} percent differs")
         allowance = node.find("cac:AllowanceCharge", NS)
         if line["discountKind"] == "none":
             if allowance is not None:
@@ -144,7 +144,7 @@ def field_problems(form, root):
             factor = value(allowance, "cbc:MultiplierFactorNumeric")
             if line["discountKind"] == "percent":
                 if Decimal(factor) != number(line["discount"]):
-                    problems.append(f"{label} factor {factor} form {line['discount']}")
+                    problems.append(f"{label} factor differs")
                 if Decimal(value(allowance, "cbc:BaseAmount")) != gross:
                     problems.append(label + " base amount")
             elif factor != "" or value(allowance, "cbc:BaseAmount") != "":
@@ -171,7 +171,7 @@ def main(directory):
         tag = "cac:CreditNoteLine" if form["kind"] == "credit" else "cac:InvoiceLine"
         found = [amount(node, "cbc:LineExtensionAmount") for node in root.findall(tag, NS)]
         if found != lines:
-            problems.append(f"lines {found} != {lines}")
+            problems.append("line amounts differ")
         got_groups = {}
         for sub in root.findall("cac:TaxTotal/cac:TaxSubtotal", NS):
             category = sub.find("cac:TaxCategory/cbc:ID", NS).text
@@ -180,7 +180,7 @@ def main(directory):
             got_groups[(category, rate)] = (amount(sub, "cbc:TaxableAmount"), amount(sub, "cbc:TaxAmount"))
         want_groups = {key: (groups[key], taxes[key]) for key in groups}
         if got_groups != want_groups:
-            problems.append(f"breakdown {got_groups} != {want_groups}")
+            problems.append("VAT breakdown differs")
         if amount(root, "cac:TaxTotal/cbc:TaxAmount") != tax:
             problems.append("tax total")
         legal = "cac:LegalMonetaryTotal/"
@@ -195,7 +195,7 @@ def main(directory):
                 problems.append(name)
         for text in (node.text for node in root.iter() if node.get("currencyID") and not node.tag.endswith("PriceAmount")):
             if not text or "." not in text or len(text.split(".")[1]) != 2:
-                problems.append(f"amount not in cents: {text}")
+                problems.append("an amount is not in cents")
         if problems:
             bad += 1
             print(f"{path.stem}\toracle\tfail\t{'; '.join(problems)[:300]}")
