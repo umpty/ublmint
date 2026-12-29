@@ -311,7 +311,7 @@ test('every sheet of a long invoice fits a page, in every engine, and has its nu
   );
   expect(sheets.length).toBeGreaterThan(3);
   sheets.forEach((sheet, index) => {
-    expect(sheet.height, `sheet ${index + 1}`).toBeLessThanOrEqual(940);
+    expect(sheet.height, `sheet ${index + 1} rows ${sheet.rows}`).toBeLessThanOrEqual(940);
     expect(sheet.head).toBe(`Invoice 2026-070, page ${index + 1} of ${sheets.length}`);
     expect(sheet.heads).toBe(sheet.rows > 0 ? 6 : 0);
   });

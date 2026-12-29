@@ -16,7 +16,7 @@ const firstBase = 21 + 35 + 21 + 22 + 80 + 59;
 const laterBase = 100;
 const rowBase = 17;
 const textLine = 21;
-const textWidth = 28;
+const textWidth = 22;
 
 const english: Marks = { group: ',', decimal: '.' };
 
