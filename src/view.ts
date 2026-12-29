@@ -33,6 +33,7 @@ export type Env = {
   readonly print: () => void;
   readonly rules?: readonly Rule[];
   readonly locale?: string;
+  readonly safari?: boolean;
 };
 
 export type Handle = { readonly form: () => Form; readonly set: (form: Form) => void };
@@ -111,14 +112,28 @@ export function mount(root: HTMLElement, env: Env): Handle {
   const hints = new Map<string, () => string>();
   const own = new Set<string>();
   const filled = new Set<string>();
-  /** Addresses that came with an opened invoice, and who the party was then. */
-  const opened = new Map<string, { name: string; country: string }>();
+  type Bound = { name: string; country: string };
+  /** Where an address came from: typed or opened for this customer (name and country then), or made by the page (filled). */
+  const bound = new Map<string, Bound>();
+  const settlers: (() => void)[] = [];
   let outcome: Outcome = check(form, list);
 
-  type Before = { form: Form; opened: Map<string, { name: string; country: string }> };
+  type Origins = { own: Set<string>; filled: Set<string>; bound: Map<string, Bound> };
+  type Before = { form: Form; origins: Origins };
+
+  function origins(): Origins {
+    return { own: new Set(own), filled: new Set(filled), bound: new Map(bound) };
+  }
+
+  function without(kept: Origins, side: string): Origins {
+    const own = new Set([...kept.own].filter((id) => !id.startsWith(`${side}-`)));
+    const filled = new Set([...kept.filled].filter((entry) => entry !== side));
+    const bound = new Map([...kept.bound].filter(([entry]) => entry !== side));
+    return { own, filled, bound };
+  }
 
   function before(): Before {
-    return { form, opened: new Map(opened) };
+    return { form, origins: origins() };
   }
 
   function show(message: string, undo?: Before): void {
@@ -130,7 +145,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
     if (undo !== undefined) {
       const button = h('button', { type: 'button' }, text.undo);
       button.addEventListener('click', () => {
-        set(undo.form, undo.opened);
+        set(undo.form, undo.origins);
         show('');
       });
       notice.append(button);
@@ -305,6 +320,17 @@ export function mount(root: HTMLElement, env: Env): Handle {
       }
     }
 
+    /** A typed address belongs to the customer who stood there when it was typed or confirmed. */
+    function tie(): void {
+      if (form[side].endpoint === '') {
+        bound.delete(side);
+      } else {
+        bound.set(side, { name: form[side].name, country: form[side].country });
+      }
+    }
+
+    settlers.push(() => refill());
+
     const usual = (): string => nationalSchemes[form[side].country]?.[0] ?? '';
 
     /**
@@ -423,9 +449,9 @@ export function mount(root: HTMLElement, env: Env): Handle {
           get('scheme'),
           (value) => {
             own.add(at('scheme'));
-            opened.delete(side);
             filled.delete(side);
             form[side].scheme = value;
+            tie();
           },
         ),
         input(
@@ -434,7 +460,6 @@ export function mount(root: HTMLElement, env: Env): Handle {
           get('endpoint'),
           (value) => {
             form[side].endpoint = value;
-            opened.delete(side);
             if (value === '') {
               own.delete(at('scheme'));
               own.delete(at('endpoint'));
@@ -442,6 +467,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
               own.add(at('endpoint'));
               filled.delete(side);
             }
+            tie();
           },
           'text',
           { hint: () => differs() || formOf(() => form[side].scheme)(), extra: find },
@@ -655,6 +681,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
   }
 
   function build(): void {
+    settlers.length = 0;
     errors.clear();
     hints.clear();
     reasonsHost.replaceChildren();
@@ -867,7 +894,14 @@ export function mount(root: HTMLElement, env: Env): Handle {
   const notesHost = h('div', { 'data-role': 'notes' });
   const download = h('button', { type: 'button', 'data-primary': true }, text.download);
   const printButton = h('button', { type: 'button' }, text.print);
+  function settle(): void {
+    for (const settler of settlers) {
+      settler();
+    }
+    update();
+  }
   download.addEventListener('click', () => {
+    settle();
     if (outcome.status !== 'ready') {
       failFirst();
       return;
@@ -877,6 +911,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
     env.save(fileName(outcome.form), toXml(outcome.form));
   });
   printButton.addEventListener('click', () => {
+    settle();
     if (outcome.status !== 'ready') {
       failFirst();
       return;
@@ -944,12 +979,12 @@ export function mount(root: HTMLElement, env: Env): Handle {
     );
   }
 
-  /** An address from an opened invoice is asked for once when the customer has another name or country. */
+  /** An address that was typed, confirmed or opened for a customer is asked about when the customer has another name or country. */
   const askRule = {
     id: 'address',
     run: ({ form: seen }: { form: Form }) =>
       (['seller', 'buyer'] as const).flatMap((side) => {
-        const then = opened.get(side);
+        const then = bound.get(side);
         const now = seen[side];
         return then !== undefined && (then.name !== now.name || then.country !== now.country)
           ? [askAddress(side, now.endpoint)]
@@ -958,6 +993,15 @@ export function mount(root: HTMLElement, env: Env): Handle {
   };
 
   function update(): void {
+    for (const side of ['seller', 'buyer'] as const) {
+      const then = bound.get(side);
+      if (then !== undefined) {
+        bound.set(side, {
+          name: then.name === '' ? form[side].name : then.name,
+          country: then.country === '' ? form[side].country : then.country,
+        });
+      }
+    }
     outcome = check(form, [...list, askRule]);
     paintLedger();
     renderReasons();
@@ -974,19 +1018,29 @@ export function mount(root: HTMLElement, env: Env): Handle {
         .querySelector(`[data-field="line-${index}-discount"]`)
         ?.toggleAttribute('hidden', line.discountKind === 'none');
     });
-    sheetHost.replaceChildren(...renderSheet(outcome, marks));
+    sheetHost.replaceChildren(...renderSheet(outcome, marks, env.safari !== true));
   }
 
-  function set(
-    next: Form,
-    asked: Map<string, { name: string; country: string }> = new Map(),
-  ): void {
+  function tieParty(side: 'seller' | 'buyer'): void {
+    const party = normalise(form)[side];
+    if (party.endpoint !== '') {
+      bound.set(side, { name: party.name, country: party.country });
+    }
+  }
+
+  function set(next: Form, kept?: Origins): void {
     form = structuredClone(next);
     own.clear();
     filled.clear();
-    opened.clear();
-    for (const [side, party] of asked) {
-      opened.set(side, party);
+    bound.clear();
+    for (const id of kept?.own ?? []) {
+      own.add(id);
+    }
+    for (const side of kept?.filled ?? []) {
+      filled.add(side);
+    }
+    for (const [side, party] of kept?.bound ?? []) {
+      bound.set(side, party);
     }
     touched.clear();
     attempted = false;
@@ -1031,10 +1085,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
       const undo = before();
       set({ ...startFrom(result.value), issueDate: env.today() });
       for (const side of ['seller', 'buyer'] as const) {
-        const party = normalise(form)[side];
-        if (party.endpoint !== '') {
-          opened.set(side, { name: party.name, country: party.country });
-        }
+        tieParty(side);
       }
       show('Opened as a start. Number and due date are empty', undo);
     }),
@@ -1045,8 +1096,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
         return;
       }
       const undo = before();
-      const keep = new Map(opened);
-      keep.delete('seller');
+      const keep = without(origins(), 'seller');
       set(
         {
           ...form,
@@ -1056,6 +1106,7 @@ export function mount(root: HTMLElement, env: Env): Handle {
         },
         keep,
       );
+      tieParty('seller');
       show('Seller opened', undo);
     }),
     saveSeller,

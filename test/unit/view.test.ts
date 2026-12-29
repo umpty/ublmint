@@ -8,6 +8,7 @@ import '../../src/page.css';
 import type { Rule } from '../../src/checks.ts';
 import { sellerToFile } from '../../src/exchange.ts';
 import { blankForm, blankLine, type Form } from '../../src/model.ts';
+import { isSafari } from '../../src/sheet.ts';
 import { type Env, type Handle, mount } from '../../src/view.ts';
 import { toXml } from '../../src/xml.ts';
 import { fixtures } from '../support/fixtures.ts';
@@ -947,11 +948,11 @@ describe('an address that came with an opened invoice', () => {
     async (country) => {
       await openedWithNextCustomer(country, 'Next Customer BV');
       const message = document.getElementById('buyer-endpoint-error');
-      expect(message?.textContent, country).toContain('from the opened invoice');
+      expect(message?.textContent, country).toContain('before the customer changed');
       expect(ledger()).toMatch(/\d+ to fix/);
       await userEvent.click(button('87654329'));
       expect(document.getElementById('buyer-endpoint-error')?.textContent).not.toContain(
-        'from the opened invoice',
+        'before the customer changed',
       );
       expect(control('buyer-endpoint').value).toBe('87654329');
     },
@@ -964,7 +965,7 @@ describe('an address that came with an opened invoice', () => {
     await expect.poll(() => notice()).toContain('Opened as a start');
     await userEvent.fill(control('buyer-name'), 'Somebody Else GmbH');
     expect(document.getElementById('buyer-endpoint-error')?.textContent).toContain(
-      'from the opened invoice',
+      'before the customer changed',
     );
   });
 
@@ -975,7 +976,7 @@ describe('an address that came with an opened invoice', () => {
     await expect.poll(() => notice()).toContain('Opened as a start');
     await userEvent.selectOptions(control('buyer-country'), 'CH');
     expect(document.getElementById('buyer-endpoint-error')?.textContent).toContain(
-      'from the opened invoice',
+      'before the customer changed',
     );
   });
 
@@ -986,7 +987,7 @@ describe('an address that came with an opened invoice', () => {
     await expect.poll(() => notice()).toContain('Opened as a start');
     await userEvent.fill(control('seller-name'), 'Another Seller BV');
     expect(document.getElementById('seller-endpoint-error')?.textContent).toContain(
-      'from the opened invoice',
+      'before the customer changed',
     );
     await userEvent.click(button('Download XML'));
     expect(saved).toHaveLength(0);
@@ -999,7 +1000,7 @@ describe('an address that came with an opened invoice', () => {
     await expect.poll(() => notice()).toContain('Opened as a start');
     await userEvent.fill(control('buyer-street'), 'Other Street 1');
     expect(document.getElementById('buyer-endpoint-error')?.textContent).not.toContain(
-      'from the opened invoice',
+      'before the customer changed',
     );
   });
 
@@ -1008,7 +1009,7 @@ describe('an address that came with an opened invoice', () => {
     await userEvent.selectOptions(control('buyer-scheme'), '0208');
     await userEvent.fill(control('buyer-endpoint'), '0123456749');
     expect(document.getElementById('buyer-endpoint-error')?.textContent).not.toContain(
-      'from the opened invoice',
+      'before the customer changed',
     );
   });
 });
@@ -1022,7 +1023,7 @@ describe('the question about the old address belongs to the invoice', () => {
 
   const asked = (side: string): boolean =>
     (document.getElementById(`${side}-endpoint-error`)?.textContent ?? '').includes(
-      'from the opened invoice',
+      'before the customer changed',
     );
 
   test('Open seller in between keeps the question about the buyer', async () => {
@@ -1161,6 +1162,174 @@ describe('the question about the old address belongs to the invoice', () => {
       { numRuns: 50 },
     );
   }, 120_000);
+});
+
+describe('an address the page made stays tied to its number, whatever was done in between', () => {
+  async function dutchCustomer(): Promise<void> {
+    await userEvent.selectOptions(control('buyer-country'), 'NL');
+    await userEvent.selectOptions(control('buyer-legalScheme'), '0106');
+    await userEvent.fill(control('buyer-legal'), '87654329');
+    await userEvent.tab();
+    expect(control('buyer-endpoint').value).toBe('87654329');
+  }
+
+  async function nextCustomerWithoutNumber(): Promise<void> {
+    await userEvent.fill(control('buyer-name'), 'Next Customer AG');
+    await userEvent.fill(control('buyer-legal'), '');
+    await userEvent.selectOptions(control('buyer-country'), 'CH');
+    await userEvent.tab();
+  }
+
+  test('Open seller in between: the old address goes when its number goes', async () => {
+    start();
+    await dutchCustomer();
+    const file = new File([sellerToFile(fixture())], 'seller.json', { type: 'application/json' });
+    await userEvent.upload(fileInput('json'), file);
+    await expect.poll(() => notice()).toContain('Seller opened');
+    await nextCustomerWithoutNumber();
+    expect(control('buyer-endpoint').value).toBe('');
+  });
+
+  test('New and Undo in between: the same', async () => {
+    start();
+    await dutchCustomer();
+    await userEvent.click(button('New'));
+    await userEvent.click(button('Undo'));
+    await nextCustomerWithoutNumber();
+    expect(control('buyer-endpoint').value).toBe('');
+  });
+
+  test('a typed address is asked about when the customer changed', async () => {
+    start();
+    await userEvent.fill(control('buyer-name'), 'First Customer BV');
+    await userEvent.selectOptions(control('buyer-scheme'), '0088');
+    await userEvent.fill(control('buyer-endpoint'), '1234567890128');
+    await userEvent.fill(control('buyer-name'), 'Second Customer BV');
+    expect(document.getElementById('buyer-endpoint-error')?.textContent).toContain(
+      'before the customer changed',
+    );
+    await userEvent.click(button('1234567890128'));
+    expect(document.getElementById('buyer-endpoint-error')?.textContent).not.toContain(
+      'before the customer changed',
+    );
+  });
+
+  test('a typed address before the country is chosen is not asked about', async () => {
+    start();
+    await userEvent.fill(control('buyer-name'), 'First Customer BV');
+    await userEvent.selectOptions(control('buyer-country'), '');
+    await userEvent.selectOptions(control('buyer-scheme'), '0088');
+    await userEvent.fill(control('buyer-endpoint'), '1234567890128');
+    await userEvent.selectOptions(control('buyer-country'), 'NL');
+    expect(document.getElementById('buyer-endpoint-error')?.textContent).not.toContain(
+      'before the customer changed',
+    );
+  });
+
+  test('a typed address before the name is typed is not asked about', async () => {
+    start();
+    await userEvent.selectOptions(control('buyer-scheme'), '0088');
+    await userEvent.fill(control('buyer-endpoint'), '1234567890128');
+    await userEvent.fill(control('buyer-name'), 'First Customer BV');
+    expect(document.getElementById('buyer-endpoint-error')?.textContent).not.toContain(
+      'before the customer changed',
+    );
+  });
+});
+
+describe('the print in the engine of Safari', () => {
+  const agents: [string, boolean][] = [
+    [
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+      true,
+    ],
+    [
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140.0 Mobile/15E148 Safari/604.1',
+      true,
+    ],
+    [
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36',
+      false,
+    ],
+    [
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0',
+      false,
+    ],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 15.0; rv:140.0) Gecko/20100101 Firefox/140.0', false],
+  ];
+
+  test.each(agents)('%s is Safari: %s', (agent, expected) => {
+    expect(isSafari(agent)).toBe(expected);
+  });
+
+  test('every sheet has the invoice number and none promises a page count', () => {
+    const handle = start({ safari: true });
+    const form = fixture();
+    form.number = '2026-070';
+    form.lines = Array.from({ length: 40 }, (_unused, index) => ({
+      ...blankLine(),
+      name: `Line ${index + 1} of the work`,
+      price: '10.50',
+    }));
+    handle.set(form);
+    const heads = [...document.querySelectorAll('#sheet [data-role="head"]')].map(
+      (item) => item.textContent,
+    );
+    expect(heads.length).toBeGreaterThan(1);
+    expect(new Set(heads)).toEqual(new Set(['Invoice 2026-070']));
+  });
+
+  test('the other engines count the sheets', () => {
+    const handle = start();
+    const form = fixture();
+    form.number = '2026-070';
+    handle.set(form);
+    expect(document.querySelector('#sheet [data-role="head"]')?.textContent).toBe(
+      'Invoice 2026-070, page 1 of 1',
+    );
+  });
+});
+
+describe('a seller from a file', () => {
+  test('is not asked about because of the seller of an earlier opened invoice', async () => {
+    start();
+    const file = new File([toXml(fixture())], 'invoice.xml', { type: 'application/xml' });
+    await userEvent.upload(fileInput('xml'), file);
+    await expect.poll(() => notice()).toContain('Opened as a start');
+    const other = fixture();
+    other.seller.name = 'Another Seller BV';
+    const seller = new File([sellerToFile(other)], 'seller.json', { type: 'application/json' });
+    await userEvent.upload(fileInput('json'), seller);
+    await expect.poll(() => notice()).toContain('Seller opened');
+    expect(document.getElementById('seller-endpoint-error')?.textContent).not.toContain(
+      'before the customer changed',
+    );
+    expect(ledger()).not.toContain('before the customer changed');
+  });
+
+  test('keeps the address of the file when its numbers are touched, and is asked about when the name changes', async () => {
+    start();
+    await userEvent.selectOptions(control('seller-country'), 'NL');
+    await userEvent.selectOptions(control('seller-legalScheme'), '0106');
+    await userEvent.fill(control('seller-legal'), '87654329');
+    await userEvent.tab();
+    expect(control('seller-endpoint').value).toBe('87654329');
+    const other = fixture();
+    other.seller.legalScheme = '0106';
+    other.seller.legalId = '12345678';
+    other.seller.scheme = '0088';
+    other.seller.endpoint = '1234567890128';
+    const seller = new File([sellerToFile(other)], 'seller.json', { type: 'application/json' });
+    await userEvent.upload(fileInput('json'), seller);
+    await expect.poll(() => notice()).toContain('Seller opened');
+    await userEvent.fill(control('seller-legal'), '87654329');
+    await userEvent.tab();
+    expect(control('seller-endpoint').value).toBe('1234567890128');
+    await userEvent.fill(control('seller-name'), 'Somebody Else BV');
+    expect(document.getElementById('seller-endpoint-error')?.textContent).toContain(
+      'before the customer changed',
+    );
+  });
 });
 
 describe('what the numbers beside an address say', () => {

@@ -7,9 +7,18 @@ import type { LineForm, PartyForm } from './model.ts';
 import { reasonOf } from './model.ts';
 import { schemeOf } from './schemes.ts';
 
-/** What a sheet may hold, in pixels; lines are laid out in a hidden block of this width and measured. */
-const pageLimit = 940;
-const gaugeWidth = 718;
+/**
+ * What a sheet may hold, in pixels, and the width of the hidden block in which the lines are laid out and measured.
+ * Safari prints a pixel smaller than Chromium and Firefox do and the page can not know its margins: there the sheets
+ * are made smaller and are not counted.
+ */
+const counted = { pageLimit: 940, gaugeWidth: 718 };
+const uncounted = { pageLimit: 890, gaugeWidth: 650 };
+
+/** The engine of Safari, also on a phone: it prints a pixel smaller and has margins the page can not know. */
+export function isSafari(userAgent: string): boolean {
+  return /AppleWebKit/.test(userAgent) && !/(Chrome|Chromium|Edg|OPR)\//.test(userAgent);
+}
 
 const english: Marks = { group: ',', decimal: '.' };
 
@@ -56,7 +65,12 @@ function row(label: string, value: string, strong = false): HTMLElement {
 }
 
 /** The page that is printed: the invoice as a bookkeeper gets it. Empty but for a word when the form is not ready. */
-export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLElement[] {
+export function renderSheet(
+  outcome: Outcome,
+  marks: Marks = english,
+  numbered = true,
+): HTMLElement[] {
+  const { pageLimit, gaugeWidth } = numbered ? counted : uncounted;
   if (outcome.status !== 'ready') {
     return [h('p', {}, 'Not ready')];
   }
@@ -173,7 +187,7 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
   const heightOf = (element: Element): number =>
     element.getBoundingClientRect().height +
     (Number.parseFloat(getComputedStyle(element).marginBlockEnd) || 0);
-  const sheetsOf = (chunks: number[][], counted: boolean): HTMLElement[] =>
+  const sheetsOf = (chunks: number[][], withTotal: boolean): HTMLElement[] =>
     chunks.map((indexes, number) =>
       h(
         'section',
@@ -182,7 +196,7 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
           h(
             'p',
             { 'data-role': 'head' },
-            counted ? `${title}, page ${number + 1} of ${chunks.length}` : title,
+            withTotal ? `${title}, page ${number + 1} of ${chunks.length}` : title,
           ),
           ...(number === 0 ? makeFirst() : []),
           indexes.length === 0 ? '' : linesTable(indexes.map(rowOf)),
@@ -233,7 +247,8 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
   rows.forEach((height, index) => {
     const current = chunks.at(-1) ?? [];
     const extra = current.length === 0 ? tableHeight : 0;
-    if (used + extra + height > pageLimit && current.length > 0) {
+    // a first line that does not fit under the parties starts on the next sheet
+    if (used + extra + height > pageLimit && (current.length > 0 || chunks.length === 1)) {
       chunks.push([index]);
       used = headHeight + tableHeight + height;
     } else {
@@ -245,27 +260,5 @@ export function renderSheet(outcome: Outcome, marks: Marks = english): HTMLEleme
     chunks.push([]);
   }
 
-  /** The sheets that were really made are measured once more; a sheet that is too full gives its last line to the next. */
-  for (let round = 0; round < rows.length + 2; round += 1) {
-    const made = sheetsOf(chunks, true);
-    const check = gauge(made);
-    const heights = made.map((sheet) => sheet.getBoundingClientRect().height);
-    check.remove();
-    const over = heights.findIndex(
-      (height, at) => height > pageLimit && (chunks[at]?.length ?? 0) > 0,
-    );
-    const full = chunks[over] ?? [];
-    const next = chunks[over + 1];
-    if (over < 0) {
-      break;
-    }
-    if (next === undefined) {
-      chunks.push([]);
-    } else if (full.length > 1) {
-      next.unshift(full.pop() ?? 0);
-    } else {
-      break;
-    }
-  }
-  return [h('div', { 'data-role': 'pages' }, ...sheetsOf(chunks, true))];
+  return [h('div', { 'data-role': 'pages' }, ...sheetsOf(chunks, numbered))];
 }

@@ -322,6 +322,17 @@ const changes: [string, (form: Form) => void, string, string][] = [
   ],
   ['a very long note', (f) => (f.note = 'x'.repeat(2001)), 'text', 'note'],
   [
+    'a description that does not print right',
+    (f) => {
+      const line = f.lines[0];
+      if (line) {
+        line.name = 'x'.repeat(241);
+      }
+    },
+    'text',
+    'line-0-name',
+  ],
+  [
     'a seller without a VAT number',
     (f) => {
       f.seller.vat = '';
