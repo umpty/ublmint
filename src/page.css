@@ -12,17 +12,6 @@ body {
   padding: var(--space-4);
 }
 
-.trial {
-  inline-size: min(100%, 80rem);
-  margin-inline: auto;
-  padding: var(--space-2) var(--space-3);
-  border: var(--border-thin) solid var(--border);
-  border-radius: var(--radius-small);
-  background: var(--selected);
-  font-size: var(--text-small);
-  font-weight: var(--weight-strong);
-}
-
 .bar {
   display: flex;
   flex-wrap: wrap;
